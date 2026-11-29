@@ -2,10 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Linq;
 using System.Text;
-using System.Text.Json.Serialization;
 using System.Windows.Forms;
 
 namespace CrosshairDot;
@@ -48,11 +46,10 @@ public sealed class UserSettings
 
     public string ThemeName { get; set; } = "Чёрная";
     public bool CloseToTray { get; set; } = true;
+    public bool AnimatedBackground { get; set; } = true;
 
-    [JsonIgnore]
     public bool IsSelected => HasSelection != false;
 
-    [JsonIgnore]
     public float EffectiveSize => Style == ReticleStyle.Custom ? CustomScale : Size;
 }
 
@@ -80,7 +77,7 @@ public static class ReticleRenderer
     public static void Draw(Graphics g, float cx, float cy, ReticleStyle style,
         float size, float thickness, float gap, Color color, int opacity, string? customGrid = null)
     {
-        int alpha = Math.Clamp(opacity, 10, 100) * 255 / 100;
+        int alpha = Mth.Clamp(opacity, 10, 100) * 255 / 100;
         using var brush = new SolidBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
         using var pen = new Pen(Color.FromArgb(alpha, color.R, color.G, color.B), Math.Max(0.5f, thickness))
         {
@@ -225,29 +222,24 @@ public static class Theme
     public static bool IsLight => Current.Bg.GetBrightness() > 0.5f;
 }
 
-/// <summary>Animated white dots joined by lines that scatter away from the mouse cursor.</summary>
+/// <summary>Dots joined by lines that scatter away from the mouse. Used only by the background render thread.</summary>
 public sealed class ParticleField
 {
-    public static ParticleField? Instance;
-
     private sealed class Dot { public float X, Y, VX, VY, BX, BY; }
 
-    private const float LinkDistance = 120f;
-    private const float RepelRadius = 150f;
+    private const float LinkDistance = 130f;
+    private const float RepelRadius = 130f;
 
     private readonly List<Dot> dots = new();
     private readonly List<(int A, int B, int Alpha)> links = new();
     private readonly Random rnd = new();
     private float width = 940, height = 700;
-    private Bitmap? frame;
-
-    public ParticleField() => Resize(940, 700);
 
     public void Resize(int w, int h)
     {
         if (w <= 0 || h <= 0) return;
         width = w; height = h;
-        int target = Math.Clamp(w * h / 7500, 30, 110);
+        int target = Mth.Clamp(w * h / 4500, 70, 180);
         while (dots.Count < target)
         {
             float angle = (float)(rnd.NextDouble() * Math.PI * 2);
@@ -256,20 +248,29 @@ public sealed class ParticleField
             dots.Add(new Dot { X = (float)rnd.NextDouble() * w, Y = (float)rnd.NextDouble() * h, VX = bx, VY = by, BX = bx, BY = by });
         }
         if (dots.Count > target) dots.RemoveRange(target, dots.Count - target);
-
-        if (frame == null || frame.Width != w || frame.Height != h)
+        foreach (var d in dots)
         {
-            frame?.Dispose();
-            frame = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            Render();
+            if (d.X > w) d.X = w;
+            if (d.Y > h) d.Y = h;
         }
     }
 
-    public void Step(PointF mouse, float dt = 1f)
+    /// <summary>The window moved on the desktop: the dots resist (get kicked the opposite way) and slosh around.</summary>
+    public void Shake(float windowDx, float windowDy)
     {
-        // dt = elapsed time in 60 fps frames, so the speed does not depend on the timer rate.
-        dt = Math.Clamp(dt, 0.25f, 3f);
-        float relax = 1f - (float)Math.Pow(1f - 0.025f, dt);
+        const float kick = 0.3f;
+        foreach (var d in dots)
+        {
+            d.VX -= windowDx * kick * (0.7f + 0.6f * (d.BX > 0 ? 1f : 0.8f));
+            d.VY -= windowDy * kick * (0.7f + 0.6f * (d.BY > 0 ? 1f : 0.8f));
+        }
+    }
+
+    public void Step(PointF mouse, float dt)
+    {
+        // dt = elapsed time in 60 fps frames, so the speed does not depend on the frame rate.
+        dt = Mth.Clamp(dt, 0.25f, 3f);
+        float relax = 1f - (float)Math.Pow(1f - 0.03f, dt);
         foreach (var d in dots)
         {
             float dx = d.X - mouse.X, dy = d.Y - mouse.Y;
@@ -278,7 +279,7 @@ public sealed class ParticleField
             {
                 if (dist < 1f) { dx = 1f; dy = 0f; dist = 1f; }
                 float k = 1f - dist / RepelRadius;
-                float push = k * k * 2.6f;
+                float push = k * k * 1.5f;
                 d.VX += dx / dist * push * dt;
                 d.VY += dy / dist * push * dt;
             }
@@ -287,7 +288,7 @@ public sealed class ParticleField
             d.VX += (d.BX - d.VX) * relax;
             d.VY += (d.BY - d.VY) * relax;
             float speed = (float)Math.Sqrt(d.VX * d.VX + d.VY * d.VY);
-            if (speed > 7f) { d.VX *= 7f / speed; d.VY *= 7f / speed; }
+            if (speed > 9f) { d.VX *= 9f / speed; d.VY *= 9f / speed; }
 
             d.X += d.VX * dt; d.Y += d.VY * dt;
             if (d.X < 0) { d.X = 0; d.VX = Math.Abs(d.VX); d.BX = Math.Abs(d.BX); }
@@ -305,19 +306,14 @@ public sealed class ParticleField
                 if (d2 < LinkDistance * LinkDistance)
                 {
                     float t = 1f - (float)Math.Sqrt(d2) / LinkDistance;
-                    links.Add((i, j, (int)(70 * t) + 4));
+                    links.Add((i, j, (int)(62 * t) + 4));
                 }
             }
-
-        Render();
     }
 
-    /// <summary>Redraws the cached background frame (once per animation tick, not per control).</summary>
-    public void Render()
+    /// <summary>Draws onto a transparent surface: faint lines and small dots.</summary>
+    public void Draw(Graphics g)
     {
-        if (frame == null) return;
-        using var g = Graphics.FromImage(frame);
-        g.Clear(Theme.Bg);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         Color c = Theme.Line;
 
@@ -328,39 +324,11 @@ public sealed class ParticleField
             g.DrawLine(pen, dots[a].X, dots[a].Y, dots[b].X, dots[b].Y);
         }
 
-        using var brush = new SolidBrush(Color.FromArgb(165, c));
+        using var brush = new SolidBrush(Color.FromArgb(150, c));
         foreach (var d in dots)
-            g.FillEllipse(brush, d.X - 1.8f, d.Y - 1.8f, 3.6f, 3.6f);
+            g.FillEllipse(brush, d.X - 1.7f, d.Y - 1.7f, 3.4f, 3.4f);
     }
 
-    /// <summary>Copies the needed part of the cached frame behind a transparent control.</summary>
-    public static void PaintBackground(Control c, Graphics g)
-    {
-        var f = Instance?.frame;
-        var form = c.FindForm();
-        if (f == null || form == null || !c.IsHandleCreated)
-        {
-            g.Clear(Theme.Bg);
-            return;
-        }
-
-        Point origin = form.PointToClient(c.PointToScreen(Point.Empty));
-        Rectangle dest = Rectangle.Intersect(Rectangle.Ceiling(g.ClipBounds), new Rectangle(0, 0, c.Width, c.Height));
-        if (dest.IsEmpty) return;
-
-        var bounds = new Rectangle(0, 0, f.Width, f.Height);
-        var src = new Rectangle(dest.X + origin.X, dest.Y + origin.Y, dest.Width, dest.Height);
-        if (!bounds.Contains(src))
-        {
-            g.Clear(Theme.Bg);
-            src = Rectangle.Intersect(src, bounds);
-            if (src.IsEmpty) return;
-            dest = new Rectangle(src.X - origin.X, src.Y - origin.Y, src.Width, src.Height);
-        }
-
-        var oldMode = g.CompositingMode;
-        g.CompositingMode = CompositingMode.SourceCopy;
-        g.DrawImage(f, dest, src.X, src.Y, src.Width, src.Height, GraphicsUnit.Pixel);
-        g.CompositingMode = oldMode;
-    }
+    /// <summary>Background of the main window: plain solid colour (the animation lives in its own layer).</summary>
+    public static void PaintBackground(Control c, Graphics g) => g.Clear(Theme.Bg);
 }

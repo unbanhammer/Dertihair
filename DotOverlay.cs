@@ -1,8 +1,11 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace CrosshairDot;
 
@@ -43,6 +46,26 @@ public sealed class DotOverlay : Form
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int maxCount);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
+    private static readonly uint OwnPid = (uint)Process.GetCurrentProcess().Id;
+
+    private readonly System.Windows.Forms.Timer watchTimer = new() { Interval = 250 };
+
+    private delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint tid, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    private WinEventProc? winEventProc;   // kept in a field so the GC does not collect the callback
+    private IntPtr foregroundHook = IntPtr.Zero;
+
     private UserSettings? currentSettings;
 
     protected override CreateParams CreateParams
@@ -63,13 +86,96 @@ public sealed class DotOverlay : Form
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        Bounds = Screen.PrimaryScreen?.Bounds ?? SystemInformation.VirtualScreen;
+        Bounds = BoxRect();
+        SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+        watchTimer.Tick += (_, _) => WatchTick();
+    }
+
+    // The overlay is only a small square in the middle of the primary screen:
+    // far less memory and work than a full-screen layered window.
+    private const int Box = 400;
+
+    private static Rectangle PrimaryBounds => Screen.PrimaryScreen?.Bounds ?? SystemInformation.VirtualScreen;
+
+    // Screen the reticle is centred on: the primary one, or the one with a full-screen game on it.
+    private Rectangle targetScreen = PrimaryBounds;
+
+    private Rectangle BoxRect() => new Rectangle(
+        targetScreen.Left + (targetScreen.Width - Box) / 2,
+        targetScreen.Top + (targetScreen.Height - Box) / 2, Box, Box);
+
+    /// <summary>The bounds of the monitor covered by the foreground full-screen window, if there is one.</summary>
+    private static Rectangle? FindFullscreen(out bool ours)
+    {
+        ours = false;
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == OwnPid) { ours = true; return null; }
+
+        var cls = new StringBuilder(64);
+        GetClassName(hwnd, cls, cls.Capacity);
+        string name = cls.ToString();
+        if (name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd") return null;
+
+        if (!GetWindowRect(hwnd, out RECT r)) return null;
+        Rectangle b = Screen.FromHandle(hwnd).Bounds;
+        bool covers = r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom;
+        return covers ? b : (Rectangle?)null;
+    }
+
+    // Keeps the overlay above full-screen / borderless windows and follows them to another monitor.
+    private void WatchTick()
+    {
+        if (!IsHandleCreated || !Visible) return;
+
+        Rectangle? full = FindFullscreen(out bool ours);
+        Rectangle desired = full ?? (ours ? targetScreen : PrimaryBounds);
+        if (desired != targetScreen)
+        {
+            targetScreen = desired;
+            Bounds = BoxRect();
+            RenderOverlay();
+        }
+
+        SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    private void OnDisplayChanged(object? sender, EventArgs e)
+    {
+        if (!IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                targetScreen = PrimaryBounds;
+                Bounds = BoxRect();
+                RenderOverlay();
+            }));
+        }
+        catch { }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            if (foregroundHook != IntPtr.Zero) { UnhookWinEvent(foregroundHook); foregroundHook = IntPtr.Zero; }
+            watchTimer.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        Bounds = Screen.PrimaryScreen?.Bounds ?? SystemInformation.VirtualScreen;
+        Bounds = BoxRect();
+        watchTimer.Start();
+
+        // Re-raise the overlay the instant another window (e.g. a game) becomes the foreground window.
+        winEventProc = (_, _, _, _, _, _, _) => WatchTick();
+        foregroundHook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, winEventProc, 0, 0, 0 /* WINEVENT_OUTOFCONTEXT */);
         if (currentSettings != null) Apply(currentSettings);
     }
 
@@ -94,30 +200,14 @@ public sealed class DotOverlay : Form
     {
         if (!IsHandleCreated || !Visible || currentSettings == null) return;
 
-        Rectangle bounds = Screen.PrimaryScreen?.Bounds ?? SystemInformation.VirtualScreen;
-        int width = bounds.Width, height = bounds.Height;
-        if (width <= 0 || height <= 0) return;
-
-        using var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-        using (Graphics g = Graphics.FromImage(bitmap))
-        {
-            g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.CompositingQuality = CompositingQuality.HighQuality;
-
-            if (currentSettings.IsSelected)
-            ReticleRenderer.Draw(g, width / 2f, height / 2f,
-                currentSettings.Style, currentSettings.EffectiveSize, currentSettings.Thickness,
-                currentSettings.Gap, Color.FromArgb(currentSettings.ColorArgb), currentSettings.Opacity,
-                currentSettings.CustomGrid);
-        }
+        Rectangle area = BoxRect();
+        int width = area.Width, height = area.Height;
 
         BITMAPINFO info = new()
         {
             bmiHeader = new BITMAPINFOHEADER
             {
-                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER)),
                 biWidth = width,
                 biHeight = -height,
                 biPlanes = 1,
@@ -138,24 +228,25 @@ public sealed class DotOverlay : Form
             dib = CreateDIBSection(screenDc, ref info, 0, out IntPtr dibBits, IntPtr.Zero, 0);
             if (dib == IntPtr.Zero || dibBits == IntPtr.Zero) return;
 
-            var data = bitmap.LockBits(new Rectangle(0, 0, width, height),
-                System.Drawing.Imaging.ImageLockMode.ReadOnly,
-                System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            try
+            // Draw straight into the DIB memory: no intermediate bitmap and no copying.
+            using (var bitmap = new Bitmap(width, height, width * 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, dibBits))
+            using (Graphics g = Graphics.FromImage(bitmap))
             {
-                byte[] row = new byte[width * 4];
-                for (int y = 0; y < height; y++)
-                {
-                    Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
-                    Marshal.Copy(row, 0, IntPtr.Add(dibBits, y * width * 4), row.Length);
-                }
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                if (currentSettings.IsSelected)
+                    ReticleRenderer.Draw(g, width / 2f, height / 2f,
+                        currentSettings.Style, currentSettings.EffectiveSize, currentSettings.Thickness,
+                        currentSettings.Gap, Color.FromArgb(currentSettings.ColorArgb), currentSettings.Opacity,
+                        currentSettings.CustomGrid);
             }
-            finally { bitmap.UnlockBits(data); }
 
             oldBitmap = SelectObject(memoryDc, dib);
             if (oldBitmap == IntPtr.Zero) return;
 
-            var destination = new POINT(bounds.Left, bounds.Top);
+            var destination = new POINT(area.Left, area.Top);
             var source = new POINT(0, 0);
             var size = new SIZE(width, height);
             var blend = new BLENDFUNCTION

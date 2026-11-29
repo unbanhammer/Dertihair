@@ -4,7 +4,6 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -18,10 +17,6 @@ public sealed class MainForm : Form
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
-    [DllImport("user32.dll")]
-    private static extern bool ReleaseCapture();
-    [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, int wParam, int lParam);
 
     private readonly ReticlePreset[] presets =
     {
@@ -46,10 +41,10 @@ public sealed class MainForm : Form
 
     private readonly UserSettings settings = new();
     private readonly DotOverlay overlay = new();
-    private readonly ParticleField field = new();
-    private readonly System.Windows.Forms.Timer animationTimer = new() { Interval = 16 };
-    private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-    private double lastTick;
+    private readonly ParticleOverlay particles = new();
+    private bool windowDragging;
+    private Point dragStartCursor, dragStartWindow;
+    private readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 400 };
 
     private readonly PreviewControl preview = new();
     private readonly PreviewControl editorPreview = new();
@@ -80,12 +75,11 @@ public sealed class MainForm : Form
     private bool exiting;
     private bool balloonShown;
     private bool chromeApplied;
-    private bool draggingWindow;
     private int selectedPreset;
 
     private string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "CrosshairDot", "settings.json");
+        "Anushair", "settings.ini");
 
     public MainForm(bool startHidden)
     {
@@ -93,12 +87,10 @@ public sealed class MainForm : Form
 
         LoadSettings();
         Theme.Apply(settings.ThemeName);
-        ParticleField.Instance = field;
 
         try
         {
-            string? exe = Environment.ProcessPath;
-            if (!string.IsNullOrEmpty(exe)) appIcon = Icon.ExtractAssociatedIcon(exe);
+            appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         }
         catch { }
         appIcon ??= SystemIcons.Application;
@@ -109,27 +101,38 @@ public sealed class MainForm : Form
         overlay.Show();
         SetupTray();
 
-        animationTimer.Tick += (_, _) =>
-        {
-            double now = clock.Elapsed.TotalMilliseconds;
-            float dt = (float)((now - lastTick) / 16.667);
-            lastTick = now;
-            if (!Visible || WindowState == FormWindowState.Minimized || draggingWindow) return;
-            field.Resize(ClientSize.Width, ClientSize.Height);
-            field.Step(PointToClient(Cursor.Position), dt);
-            RepaintAnimated(this);
-        };
-        animationTimer.Start();
+        saveTimer.Tick += (_, _) => { saveTimer.Stop(); SaveSettings(); };
+        VisibleChanged += (_, _) => UpdateAnimation();
+        SizeChanged += (_, _) => UpdateAnimation();
 
-        Shown += (_, _) => ApplyWindowChrome();
+        Shown += (_, _) =>
+        {
+            ApplyWindowChrome();
+            particles.Attach(this);
+            UpdateAnimation();
+        };
         FormClosing += OnMainFormClosing;
         FormClosed += (_, _) =>
         {
-            animationTimer.Stop();
+            particles.Dispose();
+            saveTimer.Stop();
             tray?.Dispose();
             overlay.Close();
             overlay.Dispose();
         };
+    }
+
+    // The animation only runs while the window is actually on screen (zero idle CPU in the tray).
+    private void UpdateAnimation()
+    {
+        bool run = settings.AnimatedBackground && Visible && WindowState != FormWindowState.Minimized;
+        particles.SetRunning(run);
+    }
+
+    private void ScheduleSave()
+    {
+        saveTimer.Stop();
+        saveTimer.Start();
     }
 
     protected override CreateParams CreateParams
@@ -167,6 +170,7 @@ public sealed class MainForm : Form
 
     private void HideToTray()
     {
+        SaveSettings();
         Hide();
         if (!balloonShown && tray != null)
         {
@@ -255,7 +259,7 @@ public sealed class MainForm : Form
             const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
             using var key = Registry.CurrentUser.OpenSubKey(runKey, true) ?? Registry.CurrentUser.CreateSubKey(runKey);
             if (enabled)
-                key.SetValue(AppName, "\"" + Environment.ProcessPath + "\" --tray");
+                key.SetValue(AppName, "\"" + Application.ExecutablePath + "\" --tray");
             else
                 key.DeleteValue(AppName, false);
         }
@@ -284,16 +288,29 @@ public sealed class MainForm : Form
         }
     }
 
-    private void DragWindow(object? sender, MouseEventArgs e)
+    // Manual window dragging: the OS "move window" loop is modal and starves our animation, so we move the window ourselves.
+    private void AttachDrag(Control control)
     {
-        if (e.Button != MouseButtons.Left) return;
-        draggingWindow = true;   // pause the animation while the window is being moved
-        try
+        control.MouseDown += (_, e) =>
         {
-            ReleaseCapture();
-            SendMessage(Handle, 0xA1, 2, 0); // WM_NCLBUTTONDOWN, HTCAPTION (returns when the drag ends)
-        }
-        finally { draggingWindow = false; }
+            if (e.Button != MouseButtons.Left) return;
+            windowDragging = true;
+            dragStartCursor = Cursor.Position;
+            dragStartWindow = Location;
+            control.Capture = true;
+        };
+        control.MouseMove += (_, _) =>
+        {
+            if (!windowDragging) return;
+            Point p = Cursor.Position;
+            Location = new Point(dragStartWindow.X + p.X - dragStartCursor.X, dragStartWindow.Y + p.Y - dragStartCursor.Y);
+        };
+        control.MouseUp += (_, _) =>
+        {
+            if (!windowDragging) return;
+            windowDragging = false;
+            control.Capture = false;
+        };
     }
 
     // ───────────────────────────── UI construction ─────────────────────────────
@@ -307,17 +324,6 @@ public sealed class MainForm : Form
             Text = text,
             Location = new Point(x, y)
         };
-    }
-
-    /// <summary>Repaints only what shows the moving background; opaque controls are left alone.</summary>
-    private static void RepaintAnimated(Control root)
-    {
-        root.Invalidate(false);
-        foreach (Control c in root.Controls)
-        {
-            if (!c.Visible || c is PreviewControl || c is PixelGrid || c is HoverButton) continue;
-            RepaintAnimated(c);
-        }
     }
 
     private void BuildInterface()
@@ -342,12 +348,12 @@ public sealed class MainForm : Form
             using var line = new Pen(Theme.BorderSoft, 1f);
             e.Graphics.DrawLine(line, 0, titleBar.Height - 1, titleBar.Width, titleBar.Height - 1);
         };
-        titleBar.MouseDown += DragWindow;
+        AttachDrag(titleBar);
 
         var logo = new LogoControl { Location = new Point(18, 10), Size = new Size(32, 32) };
-        logo.MouseDown += DragWindow;
+        AttachDrag(logo);
         var name = MakeLabel("ANUSHAIR", 58, 13, 13f, true, false);
-        name.MouseDown += DragWindow;
+        AttachDrag(name);
         titleBar.Controls.Add(logo);
         titleBar.Controls.Add(name);
 
@@ -507,7 +513,7 @@ public sealed class MainForm : Form
 
         slider.Minimum = min;
         slider.Maximum = max;
-        slider.Value = Math.Clamp(value, min, max);
+        slider.Value = Mth.Clamp(value, min, max);
         slider.Location = new Point(7, 31);
         slider.Size = new Size(groupWidth - 14, 34);
         slider.ValueChanged += (_, _) =>
@@ -697,13 +703,19 @@ public sealed class MainForm : Form
         page.Controls.Add(general);
         general.Controls.Add(SectionTitle("ОБЩИЕ", 20, 17));
 
-        AddToggleRow(general, "Автозагрузка", "Запускать вместе с Windows, сразу в трее", 62, 440, GetAutostart(), SetAutostart);
-        AddToggleRow(general, "Сворачивать в трей", "При закрытии окно прячется в трей, а не выходит", 136, 440, settings.CloseToTray, v =>
+        AddToggleRow(general, "Автозагрузка", "Запускать вместе с Windows, сразу в трее", 56, 440, GetAutostart(), SetAutostart);
+        AddToggleRow(general, "Сворачивать в трей", "При закрытии окно прячется в трей, а не выходит", 120, 440, settings.CloseToTray, v =>
         {
             settings.CloseToTray = v;
             SaveSettings();
         });
-        general.Controls.Add(MakeLabel("Выйти из программы можно через значок в трее → «Выход».", 20, 222, 8.5f));
+        AddToggleRow(general, "Анимированный фон", "Точки и линии на фоне. Выключите, если нужен максимум FPS", 184, 440, settings.AnimatedBackground, v =>
+        {
+            settings.AnimatedBackground = v;
+            UpdateAnimation();
+            SaveSettings();
+        });
+        general.Controls.Add(MakeLabel("Выйти из программы можно через значок в трее → «Выход».", 20, 262, 8.5f));
 
         var themes = MakeCard(472, 8, 452, 300);
         page.Controls.Add(themes);
@@ -727,6 +739,15 @@ public sealed class MainForm : Form
             themes.Controls.Add(chip);
         }
         themes.Controls.Add(MakeLabel("Тема меняет цвета интерфейса и фона.", 20, 236, 8.5f));
+
+        var games = MakeCard(16, 324, 908, 190);
+        page.Controls.Add(games);
+        games.Controls.Add(SectionTitle("ИГРЫ И ПОЛНЫЙ ЭКРАН", 20, 17));
+        games.Controls.Add(MakeLabel("Прицел виден в режиме «Полноэкранный оконный» (Fullscreen Windowed / Borderless).", 20, 54, 9.5f, false, false));
+        games.Controls.Add(MakeLabel("Counter-Strike 2:  Настройки → Видео → Режим экрана → «Полноэкранный оконный».", 20, 84, 9f));
+        games.Controls.Add(MakeLabel("Fortnite:  Настройки → Видео → Режим окна → «Оконный полноэкранный» (Windowed Fullscreen).", 20, 108, 9f));
+        games.Controls.Add(MakeLabel("В настоящем эксклюзивном полноэкранном режиме Windows не показывает чужие окна поверх игры.", 20, 142, 8.5f));
+        games.Controls.Add(MakeLabel("Это ограничение системы: обойти его можно только внедрением в игру, а это риск бана.", 20, 162, 8.5f));
     }
 
     private void AddToggleRow(Control card, string title, string description, int y, int cardWidth,
@@ -745,7 +766,6 @@ public sealed class MainForm : Form
         Theme.Apply(name);
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
-        field.Render();
         foreach (var chip in themeButtons) chip.Selected = chip.Text == name;
         ApplyWindowChrome();
         SaveSettings();
@@ -762,9 +782,9 @@ public sealed class MainForm : Form
         settings.Style = preset.Style;
         if (settings.PerStyle.TryGetValue(preset.Style, out var saved))
         {
-            settings.Size = Math.Clamp(saved.Size, 2, 36);
-            settings.Thickness = Math.Clamp(saved.Thickness, 1, 8);
-            settings.Gap = Math.Clamp(saved.Gap, 0, 24);
+            settings.Size = Mth.Clamp(saved.Size, 2, 36);
+            settings.Thickness = Mth.Clamp(saved.Thickness, 1, 8);
+            settings.Gap = Mth.Clamp(saved.Gap, 0, 24);
         }
         else
         {
@@ -778,11 +798,11 @@ public sealed class MainForm : Form
 
     private void SyncControls()
     {
-        sizeSlider.Value = Math.Clamp(settings.Size, sizeSlider.Minimum, sizeSlider.Maximum);
-        thicknessSlider.Value = Math.Clamp(settings.Thickness, thicknessSlider.Minimum, thicknessSlider.Maximum);
-        gapSlider.Value = Math.Clamp(settings.Gap, gapSlider.Minimum, gapSlider.Maximum);
-        opacitySlider.Value = Math.Clamp(settings.Opacity, opacitySlider.Minimum, opacitySlider.Maximum);
-        scaleSlider.Value = Math.Clamp(settings.CustomScale, scaleSlider.Minimum, scaleSlider.Maximum);
+        sizeSlider.Value = Mth.Clamp(settings.Size, sizeSlider.Minimum, sizeSlider.Maximum);
+        thicknessSlider.Value = Mth.Clamp(settings.Thickness, thicknessSlider.Minimum, thicknessSlider.Maximum);
+        gapSlider.Value = Mth.Clamp(settings.Gap, gapSlider.Minimum, gapSlider.Maximum);
+        opacitySlider.Value = Mth.Clamp(settings.Opacity, opacitySlider.Minimum, opacitySlider.Maximum);
+        scaleSlider.Value = Mth.Clamp(settings.CustomScale, scaleSlider.Minimum, scaleSlider.Maximum);
         UpdateLabels();
     }
 
@@ -827,7 +847,7 @@ public sealed class MainForm : Form
         preview.Invalidate();
         editorPreview.Invalidate();
         UpdateLabels();
-        SaveSettings();
+        ScheduleSave();
     }
 
     private void ApplySettingsToOverlay()
@@ -849,52 +869,40 @@ public sealed class MainForm : Form
     private void LoadSettings()
     {
         settings.HasSelection = false;   // first launch: white colour, nothing chosen yet
-        try
+        var loaded = SettingsStore.Load(SettingsPath);
+        if (loaded == null)
         {
-            if (File.Exists(SettingsPath))
-            {
-                var loaded = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(SettingsPath));
-                if (loaded != null)
-                {
-                    settings.Style = Enum.IsDefined(loaded.Style) ? loaded.Style : ReticleStyle.CrossDot;
-                    settings.Size = Math.Clamp(loaded.Size, 2, 36);
-                    settings.Thickness = Math.Clamp(loaded.Thickness, 1, 8);
-                    settings.Gap = Math.Clamp(loaded.Gap, 0, 24);
-                    settings.Opacity = Math.Clamp(loaded.Opacity, 10, 100);
-                    settings.ColorArgb = loaded.ColorArgb;
-                    settings.HasSelection = loaded.HasSelection ?? true;   // old files: a reticle was already in use
-                    settings.CustomScale = Math.Clamp(loaded.CustomScale, 1, 8);
-                    settings.CloseToTray = loaded.CloseToTray;
-                    settings.ThemeName = loaded.ThemeName ?? "Чёрная";
-                    if (loaded.CustomGrid != null && loaded.CustomGrid.Length == ReticleRenderer.GridN * ReticleRenderer.GridN)
-                        settings.CustomGrid = loaded.CustomGrid;
-                    if (loaded.CustomColors != null)
-                        settings.CustomColors.AddRange(loaded.CustomColors.Distinct().Take(MaxCustomColors));
-                    if (loaded.PerStyle != null)
-                        foreach (var (style, p) in loaded.PerStyle)
-                            settings.PerStyle[style] = new StyleParams
-                            {
-                                Size = Math.Clamp(p.Size, 2, 36),
-                                Thickness = Math.Clamp(p.Thickness, 1, 8),
-                                Gap = Math.Clamp(p.Gap, 0, 24)
-                            };
-                }
-            }
+            // Upgrade from the old JSON settings so an existing reticle does not "disappear".
+            loaded = SettingsStore.LoadLegacyJson(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CrosshairDot", "settings.json"));
+            if (loaded != null) loaded.HasSelection = true;
         }
-        catch { }
+        if (loaded != null)
+        {
+            settings.Style = Enum.IsDefined(typeof(ReticleStyle), loaded.Style) ? loaded.Style : ReticleStyle.CrossDot;
+            settings.Size = Mth.Clamp(loaded.Size, 2, 36);
+            settings.Thickness = Mth.Clamp(loaded.Thickness, 1, 8);
+            settings.Gap = Mth.Clamp(loaded.Gap, 0, 24);
+            settings.Opacity = Mth.Clamp(loaded.Opacity, 10, 100);
+            settings.ColorArgb = loaded.ColorArgb;
+            settings.HasSelection = loaded.HasSelection ?? true;   // key missing: a reticle was already in use
+            settings.CustomScale = Mth.Clamp(loaded.CustomScale, 1, 8);
+            settings.CloseToTray = loaded.CloseToTray;
+            settings.AnimatedBackground = loaded.AnimatedBackground;
+            settings.ThemeName = loaded.ThemeName ?? "Чёрная";
+            if (loaded.CustomGrid != null && loaded.CustomGrid.Length == ReticleRenderer.GridN * ReticleRenderer.GridN)
+                settings.CustomGrid = loaded.CustomGrid;
+            settings.CustomColors.AddRange(loaded.CustomColors.Distinct().Take(MaxCustomColors));
+            foreach (var kv in loaded.PerStyle)
+                settings.PerStyle[kv.Key] = new StyleParams
+                {
+                    Size = Mth.Clamp(kv.Value.Size, 2, 36),
+                    Thickness = Mth.Clamp(kv.Value.Thickness, 1, 8),
+                    Gap = Mth.Clamp(kv.Value.Gap, 0, 24)
+                };
+        }
         StoreCurrentStyle();
     }
 
-    private void SaveSettings()
-    {
-        try
-        {
-            string? directory = Path.GetDirectoryName(SettingsPath);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            string tempPath = SettingsPath + ".tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(settings));
-            File.Move(tempPath, SettingsPath, true);
-        }
-        catch { }
-    }
+    private void SaveSettings() => SettingsStore.Save(SettingsPath, settings);
 }

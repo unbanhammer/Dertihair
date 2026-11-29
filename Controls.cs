@@ -87,13 +87,13 @@ public sealed class GlassSlider : HoverControl
     public int Minimum
     {
         get => minimum;
-        set { minimum = value; if (maximum < minimum) maximum = minimum; Value = Math.Clamp(this.value, minimum, maximum); Invalidate(); }
+        set { minimum = value; if (maximum < minimum) maximum = minimum; Value = Mth.Clamp(this.value, minimum, maximum); Invalidate(); }
     }
 
     public int Maximum
     {
         get => maximum;
-        set { maximum = Math.Max(value, minimum); Value = Math.Clamp(this.value, minimum, maximum); Invalidate(); }
+        set { maximum = Math.Max(value, minimum); Value = Mth.Clamp(this.value, minimum, maximum); Invalidate(); }
     }
 
     public int Value
@@ -101,7 +101,7 @@ public sealed class GlassSlider : HoverControl
         get => value;
         set
         {
-            int next = Math.Clamp(value, Minimum, Maximum);
+            int next = Mth.Clamp(value, Minimum, Maximum);
             if (this.value == next) return;
             this.value = next;
             Invalidate();
@@ -163,7 +163,7 @@ public sealed class GlassSlider : HoverControl
         float s = DeviceDpi / 96f;
         float left = 9f * s;
         float right = Math.Max(left + 1, Width - 10f * s);
-        float ratio = Math.Clamp((x - left) / (right - left), 0f, 1f);
+        float ratio = Mth.Clamp((x - left) / (right - left), 0f, 1f);
         Value = Minimum + (int)Math.Round(ratio * (Maximum - Minimum));
     }
 }
