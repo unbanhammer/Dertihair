@@ -129,7 +129,7 @@ public sealed class ParticleOverlay : Form
     private void StartThread()
     {
         if (thread != null) return;
-        thread = new Thread(Run) { IsBackground = true, Name = "Anushair background", Priority = ThreadPriority.AboveNormal };
+        thread = new Thread(Run) { IsBackground = true, Name = "Dertihair background", Priority = ThreadPriority.AboveNormal };
         thread.Start();
     }
 
@@ -194,7 +194,8 @@ public sealed class ParticleOverlay : Form
         var dst = new POINT(r.Left, r.Top);      // also keeps the layer glued to the window
         var src = new POINT(0, 0);
         var size = new SIZE(w, h);
-        var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
+        // system24-style subtle live background: visible, but never competes with text.
+        var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 100, AlphaFormat = 1 };
         UpdateLayeredWindow(overlayHandle, IntPtr.Zero, ref dst, ref size, memoryDc, ref src, 0, ref blend, ULW_ALPHA);
     }
 

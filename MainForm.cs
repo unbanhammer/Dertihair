@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -11,12 +12,29 @@ namespace CrosshairDot;
 
 public sealed class MainForm : Form
 {
-    private const string AppName = "Anushair";
+    private const string AppName = "Dertihair";
     private const int MaxCustomColors = 9;
     private const int TitleHeight = 52;
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+    private static void ForceForeground(IntPtr handle)
+    {
+        // Windows blocks a plain SetForegroundWindow from a background process; a short Alt tap unlocks it.
+        keybd_event(0x12, 0, 0, UIntPtr.Zero);
+        SetForegroundWindow(handle);
+        keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    }
 
     private readonly ReticlePreset[] presets =
     {
@@ -31,9 +49,61 @@ public sealed class MainForm : Form
         new("Орбита", ReticleStyle.CircleCross, 16, 2, 0)
     };
 
+    private sealed record CatalogItem(string Category, ReticlePreset Preset);
+
+    private static readonly CatalogItem[] Catalog =
+    {
+        new("Точки", new ReticlePreset("Мини-точка", ReticleStyle.Dot, 4, 2, 0)),
+        new("Точки", new ReticlePreset("Точка", ReticleStyle.Dot, 6, 2, 0)),
+        new("Точки", new ReticlePreset("Крупная точка", ReticleStyle.Dot, 10, 3, 0)),
+        new("Точки", new ReticlePreset("Тонкая точка", ReticleStyle.Dot, 8, 1, 0)),
+        new("Кольца", new ReticlePreset("Малое кольцо", ReticleStyle.Ring, 10, 2, 0)),
+        new("Кольца", new ReticlePreset("Кольцо", ReticleStyle.Ring, 18, 2, 0)),
+        new("Кольца", new ReticlePreset("Толстое кольцо", ReticleStyle.Ring, 20, 4, 0)),
+        new("Кольца", new ReticlePreset("Тонкое кольцо", ReticleStyle.Ring, 22, 1, 0)),
+        new("Кольца", new ReticlePreset("Широкое кольцо", ReticleStyle.Ring, 26, 3, 0)),
+        new("Кресты", new ReticlePreset("Короткий крест", ReticleStyle.Cross, 8, 2, 3)),
+        new("Кресты", new ReticlePreset("Классический крест", ReticleStyle.Cross, 10, 2, 4)),
+        new("Кресты", new ReticlePreset("Длинный крест", ReticleStyle.Cross, 16, 2, 6)),
+        new("Кресты", new ReticlePreset("Тонкий крест", ReticleStyle.Cross, 14, 1, 5)),
+        new("Кресты", new ReticlePreset("Толстый крест", ReticleStyle.Cross, 14, 4, 5)),
+        new("Кресты", new ReticlePreset("Крест с точкой", ReticleStyle.CrossDot, 9, 2, 5)),
+        new("Кресты", new ReticlePreset("Точный крест", ReticleStyle.CrossDot, 14, 1, 7)),
+        new("Кресты", new ReticlePreset("Штрихи", ReticleStyle.Ticks, 12, 2, 4)),
+        new("Кресты", new ReticlePreset("Длинные штрихи", ReticleStyle.Ticks, 18, 2, 6)),
+        new("Фигуры", new ReticlePreset("Квадрат", ReticleStyle.Square, 14, 2, 0)),
+        new("Фигуры", new ReticlePreset("Большой квадрат", ReticleStyle.Square, 22, 3, 0)),
+        new("Фигуры", new ReticlePreset("Ромб", ReticleStyle.Diamond, 14, 2, 0)),
+        new("Фигуры", new ReticlePreset("Большой ромб", ReticleStyle.Diamond, 22, 3, 0)),
+        new("Фигуры", new ReticlePreset("Т-образный", ReticleStyle.TShape, 9, 2, 4)),
+        new("Фигуры", new ReticlePreset("Широкий Т", ReticleStyle.TShape, 14, 3, 6)),
+        new("Комбинированные", new ReticlePreset("Орбита", ReticleStyle.CircleCross, 16, 2, 0)),
+        new("Комбинированные", new ReticlePreset("Большая орбита", ReticleStyle.CircleCross, 24, 2, 0)),
+        new("Комбинированные", new ReticlePreset("Кольцо + точка", ReticleStyle.CrossDot, 18, 2, 0)),
+        new("Комбинированные", new ReticlePreset("Прицел FPS", ReticleStyle.CrossDot, 12, 2, 6)),
+        new("Комбинированные", new ReticlePreset("Снайперский", ReticleStyle.Cross, 24, 1, 12)),
+        new("Комбинированные", new ReticlePreset("Минимализм", ReticleStyle.Dot, 3, 1, 0)),
+        new("Комбинированные", new ReticlePreset("X-крест", ReticleStyle.XCross, 12, 2, 3)),
+        new("Комбинированные", new ReticlePreset("Большой X", ReticleStyle.XCross, 20, 2, 5)),
+        new("Комбинированные", new ReticlePreset("Тонкий X", ReticleStyle.XCross, 16, 1, 4)),
+        new("Комбинированные", new ReticlePreset("Y-прицел", ReticleStyle.YShape, 14, 2, 3)),
+        new("Комбинированные", new ReticlePreset("Большой Y", ReticleStyle.YShape, 22, 2, 5)),
+        new("Точки", new ReticlePreset("Точка 5", ReticleStyle.Dot, 5, 2, 0)),
+        new("Точки", new ReticlePreset("Точка 12", ReticleStyle.Dot, 12, 3, 0)),
+        new("Кольца", new ReticlePreset("Кольцо 14", ReticleStyle.Ring, 14, 2, 0)),
+        new("Кольца", new ReticlePreset("Кольцо 30", ReticleStyle.Ring, 30, 2, 0)),
+        new("Кресты", new ReticlePreset("Крест 12", ReticleStyle.Cross, 12, 2, 5)),
+        new("Кресты", new ReticlePreset("Крест 20", ReticleStyle.Cross, 20, 3, 7)),
+        new("Кресты", new ReticlePreset("Крест без разрыва", ReticleStyle.Cross, 14, 2, 0)),
+        new("Фигуры", new ReticlePreset("Квадрат 18", ReticleStyle.Square, 18, 2, 0)),
+        new("Фигуры", new ReticlePreset("Ромб 18", ReticleStyle.Diamond, 18, 2, 0)),
+        new("Фигуры", new ReticlePreset("Штрихи 20", ReticleStyle.Ticks, 20, 2, 5)),
+        new("Комбинированные", new ReticlePreset("X + точка", ReticleStyle.XCross, 14, 2, 4))
+    };
+
     private readonly Color[] palette =
     {
-        Color.White, Color.FromArgb(0, 255, 190),
+        Color.White, Color.Black, Color.FromArgb(0, 255, 190),
         Color.FromArgb(255, 55, 190), Color.FromArgb(255, 75, 75),
         Color.FromArgb(255, 220, 55), Color.FromArgb(125, 255, 70),
         Color.FromArgb(85, 155, 255), Color.FromArgb(180, 110, 255)
@@ -45,6 +115,13 @@ public sealed class MainForm : Form
     private bool windowDragging;
     private Point dragStartCursor, dragStartWindow;
     private readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 400 };
+    private readonly System.Windows.Forms.Timer activationTimer = new() { Interval = 140 };
+    private readonly System.Windows.Forms.Timer indicatorTimer = new() { Interval = 10 };
+    private readonly TabIndicator tabIndicator = new();
+    private int indicatorStartTick;
+    private float indicatorFrom, indicatorTo;
+    private int currentPage = -1;
+    private DiscordRpc? rpc;
 
     private readonly PreviewControl preview = new();
     private readonly PreviewControl editorPreview = new();
@@ -56,6 +133,7 @@ public sealed class MainForm : Form
     private readonly FlatLabel scaleValue = new();
     private readonly FlatLabel editorState = new();
     private readonly TransFlow presetPanel = new();
+    private readonly TransFlow favoritesStrip = new();
     private readonly TransFlow colorPanel = new();
     private readonly GlassSlider sizeSlider = new();
     private readonly GlassSlider thicknessSlider = new();
@@ -66,8 +144,20 @@ public sealed class MainForm : Form
     private readonly PresetTile[] presetButtons = new PresetTile[9];
     private readonly List<ColorSwatch> colorButtons = new();
     private readonly List<HoverButton> themeButtons = new();
-    private readonly TransPanel[] pages = new TransPanel[3];
-    private readonly TabButton[] tabs = new TabButton[3];
+    private readonly TransPanel[] pages = new TransPanel[4];
+    private readonly TabButton[] tabs = new TabButton[4];
+    private readonly ClipPanel catalogViewport = new();
+    private TransFlow catalogPanel = new();
+    private readonly CatalogScrollBar catalogScroll = new();
+    private readonly Dictionary<string, TransFlow> catalogPanels = new();
+    private readonly Dictionary<string, List<PresetTile>> catalogTilesByCategory = new();
+    private readonly List<HoverButton> categoryButtons = new();
+    private readonly TransFlow profilePanel = new();
+    private readonly MotionBlurOverlay scrollBlur = new();
+    private readonly System.Windows.Forms.Timer scrollBlurTimer = new() { Interval = 16 };
+    private Bitmap? scrollBlurShot;
+    private int scrollBlurStart, scrollBlurBaseShift;
+    private string catalogCategory = "Все";
 
     private NotifyIcon? tray;
     private Icon? appIcon;
@@ -76,10 +166,11 @@ public sealed class MainForm : Form
     private bool balloonShown;
     private bool chromeApplied;
     private int selectedPreset;
+    private string? catalogSelectedName;
 
     private string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Anushair", "settings.ini");
+        "Dertihair", "settings.ini");
 
     public MainForm(bool startHidden)
     {
@@ -87,6 +178,9 @@ public sealed class MainForm : Form
 
         LoadSettings();
         Theme.Apply(settings.ThemeName);
+
+        rpc = new DiscordRpc(settings.DiscordAppId, settings.DiscordRpcEnabled);
+        rpc.Start();
 
         try
         {
@@ -110,12 +204,25 @@ public sealed class MainForm : Form
             ApplyWindowChrome();
             particles.Attach(this);
             UpdateAnimation();
+            ForceForeground(Handle);
+            BringToFront();
+            activationTimer.Tick += (_, _) =>
+            {
+                activationTimer.Stop();
+                ForceForeground(Handle);
+            };
+            activationTimer.Start();
         };
         FormClosing += OnMainFormClosing;
         FormClosed += (_, _) =>
         {
             particles.Dispose();
             saveTimer.Stop();
+            activationTimer.Dispose();
+            indicatorTimer.Dispose();
+            scrollBlurTimer.Dispose();
+            scrollBlurShot?.Dispose();
+            rpc?.Dispose();
             tray?.Dispose();
             overlay.Close();
             overlay.Dispose();
@@ -164,7 +271,7 @@ public sealed class MainForm : Form
         startHidden = false;
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Activate();
+        ForceForeground(Handle);
         BringToFront();
     }
 
@@ -205,7 +312,7 @@ public sealed class MainForm : Form
             ShowImageMargin = false,
             BackColor = Color.FromArgb(18, 18, 22),
             ForeColor = Color.FromArgb(232, 232, 236),
-            Font = new Font("Segoe UI", 9.5F)
+            Font = UiFont.Make(9f)
         };
         var open = new ToolStripMenuItem("Открыть " + AppName) { ForeColor = menu.ForeColor };
         open.Click += (_, _) => ShowFromTray();
@@ -294,6 +401,8 @@ public sealed class MainForm : Form
         control.MouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
+            // Never start a window drag from a tab or caption button — that steals their clicks.
+            if (control.GetChildAtPoint(e.Location) != null) return;
             windowDragging = true;
             dragStartCursor = Cursor.Position;
             dragStartWindow = Location;
@@ -320,7 +429,7 @@ public sealed class MainForm : Form
         return new FlatLabel
         {
             Dim = dim,
-            Font = new Font(bold ? "Segoe UI Semibold" : "Segoe UI", size),
+            Font = UiFont.Make(size, bold),
             Text = text,
             Location = new Point(x, y)
         };
@@ -338,7 +447,7 @@ public sealed class MainForm : Form
         ClientSize = new Size(940, 700);
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
-        Font = new Font("Segoe UI", 9F);
+        Font = UiFont.Make(9f);
         DoubleBuffered = true;
 
         // Title bar: logo, name, tabs, window buttons.
@@ -352,12 +461,12 @@ public sealed class MainForm : Form
 
         var logo = new LogoControl { Location = new Point(18, 10), Size = new Size(32, 32) };
         AttachDrag(logo);
-        var name = MakeLabel("ANUSHAIR", 58, 13, 13f, true, false);
+        var name = MakeLabel("DERTIHAIR", 58, 13, 13f, true, false);
         AttachDrag(name);
         titleBar.Controls.Add(logo);
         titleBar.Controls.Add(name);
 
-        string[] tabNames = { "ПРИЦЕЛ", "РЕДАКТОР", "НАСТРОЙКИ" };
+        string[] tabNames = { "ПРИЦЕЛ", "РЕДАКТОР", "КАТАЛОГ", "НАСТРОЙКИ" };
         for (int i = 0; i < tabNames.Length; i++)
         {
             int index = i;
@@ -384,25 +493,89 @@ public sealed class MainForm : Form
         }
         Controls.Add(titleBar);
 
+        // Pages switch instantly; only the accent underline glides smoothly between tabs.
+        for (int i = 1; i < pages.Length; i++) pages[i].Visible = false;
+
+        tabIndicator.Size = new Size(60, 3);
+        tabIndicator.Location = new Point(tabs[0].Left + tabs[0].Width / 2 - 30, TitleHeight - 4);
+        titleBar.Controls.Add(tabIndicator);
+        tabIndicator.BringToFront();
+
+        indicatorTimer.Tick += (_, _) =>
+        {
+            float p = Mth.Clamp((Environment.TickCount - indicatorStartTick) / 140f, 0f, 1f);
+            float e = p * p * (3f - 2f * p);
+            tabIndicator.Location = new Point(
+                (int)Math.Round(indicatorFrom + (indicatorTo - indicatorFrom) * e), TitleHeight - 4);
+            if (p >= 1f) indicatorTimer.Stop();
+        };
+
         BuildAimPage(pages[0]);
         BuildEditorPage(pages[1]);
-        BuildSettingsPage(pages[2]);
+        BuildCatalogPage(pages[2]);
+        BuildSettingsPage(pages[3]);
         ShowPage(0);
     }
 
     private void ShowPage(int index)
     {
-        for (int i = 0; i < pages.Length; i++)
+        if (currentPage == index) return;
+        foreach (var page in pages) ResetPageAnimations(page);
+        foreach (var tab in tabs) tab.ResetAnimations();
+
+        indicatorTimer.Stop();
+
+        currentPage = index;
+        for (int i = 0; i < tabs.Length; i++)
         {
-            pages[i].Visible = i == index;
             tabs[i].Active = i == index;
             tabs[i].Invalidate();
         }
+
+        for (int i = 0; i < pages.Length; i++)
+        {
+            pages[i].Visible = i == index;
+            pages[i].Location = new Point(0, TitleHeight);
+        }
+
+        indicatorFrom = tabIndicator.Location.X;
+        indicatorTo = tabs[index].Left + tabs[index].Width / 2f - tabIndicator.Width / 2f;
+        indicatorStartTick = Environment.TickCount;
+        indicatorTimer.Stop();
+        indicatorTimer.Start();
         Invalidate(true);
+        UpdateRpcPresence();
+    }
+
+    private void UpdateRpcPresence()
+    {
+        string page = currentPage switch
+        {
+            0 => "Прицел",
+            1 => "Редактор",
+            2 => "Каталог прицелов",
+            3 => "Настройки",
+            _ => "Dertihair"
+        };
+        string reticle = !settings.IsSelected ? "Прицел не выбран"
+            : settings.Style == ReticleStyle.Custom ? "Свой прицел"
+            : settings.Style.ToString();
+        rpc?.SetPresence("Dertihair · " + page, reticle);
+    }
+
+    /// <summary>Hidden pages keep their controls alive, so their animations must be stopped explicitly.</summary>
+    private static void ResetPageAnimations(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c is HoverControl hover) hover.ResetAnimations();
+            else if (c is PresetTile tile) tile.ResetAnimations();
+            ResetPageAnimations(c);
+        }
     }
 
     private static GlassPanel MakeCard(int x, int y, int w, int h) =>
-        new() { Location = new Point(x, y), Size = new Size(w, h), CornerRadius = 12 };
+        new() { Location = new Point(x, y), Size = new Size(w, h), CornerRadius = 0 };
 
     private static FlatLabel SectionTitle(string text, int x, int y)
     {
@@ -412,7 +585,7 @@ public sealed class MainForm : Form
     }
 
     private HoverButton MakeButton(string text, Point location, Size size) =>
-        new() { Text = text, Location = location, Size = size, Font = new Font("Segoe UI", 9F) };
+        new() { Text = text, Location = location, Size = size, Font = UiFont.Make(9f) };
 
     // ── Page 1: reticle ──
 
@@ -432,19 +605,19 @@ public sealed class MainForm : Form
         selectedName.Location = new Point(18, 248);
         selectedName.Size = new Size(254, 26);
         selectedName.TextAlign = ContentAlignment.MiddleCenter;
-        selectedName.Font = new Font("Segoe UI Semibold", 10F);
+        selectedName.Font = UiFont.Make(10f, true);
         left.Controls.Add(selectedName);
 
         left.Controls.Add(SectionTitle("ЦВЕТ", 18, 292));
         colorPanel.Location = new Point(14, 320);
-        colorPanel.Size = new Size(266, 130);
+        colorPanel.Size = new Size(266, 168);
         colorPanel.WrapContents = true;
         left.Controls.Add(colorPanel);
         RebuildColorSwatches();
 
-        left.Controls.Add(MakeLabel("«+» — добавить свой цвет", 18, 462, 8f));
-        left.Controls.Add(MakeLabel("Правая кнопка по своему цвету — удалить", 18, 482, 8f));
-        left.Controls.Add(MakeLabel("Настройки применяются сразу", 18, 596, 8f));
+        left.Controls.Add(MakeLabel("«+» — добавить свой цвет", 18, 496, 8.5f));
+        left.Controls.Add(MakeLabel("Правая кнопка по своему цвету — удалить", 18, 517, 8.5f));
+        left.Controls.Add(MakeLabel("Настройки применяются сразу", 18, 594, 8.5f));
 
         var right = MakeCard(322, 8, 602, 632);
         page.Controls.Add(right);
@@ -453,7 +626,7 @@ public sealed class MainForm : Form
         right.Controls.Add(MakeLabel("Выберите форму. Размер, толщина и разрыв запоминаются для каждого прицела.", 20, 43));
 
         presetPanel.Location = new Point(14, 72);
-        presetPanel.Size = new Size(580, 226);
+        presetPanel.Size = new Size(580, 190);
         presetPanel.WrapContents = true;
         presetPanel.AutoScroll = false;
         right.Controls.Add(presetPanel);
@@ -463,7 +636,7 @@ public sealed class MainForm : Form
             int index = i;
             var tile = new PresetTile(presets[i])
             {
-                Size = new Size(174, 70),
+                Size = new Size(174, 58),
                 Margin = new Padding(5, 1, 5, 1),
                 AccentColor = Color.FromArgb(settings.ColorArgb)
             };
@@ -472,13 +645,24 @@ public sealed class MainForm : Form
             presetPanel.Controls.Add(tile);
         }
 
-        right.Controls.Add(SectionTitle("ТОЧНАЯ НАСТРОЙКА", 20, 316));
-        AddSlider(right, "Размер", sizeSlider, sizeValue, 2, 36, settings.Size, 18, 348, 268, v => settings.Size = v);
-        AddSlider(right, "Разрыв", gapSlider, gapValue, 0, 24, settings.Gap, 302, 348, 268, v => settings.Gap = v);
-        AddSlider(right, "Толщина", thicknessSlider, thicknessValue, 1, 8, settings.Thickness, 18, 438, 268, v => settings.Thickness = v);
-        AddSlider(right, "Прозрачность", opacitySlider, opacityValue, 10, 100, settings.Opacity, 302, 438, 268, v => settings.Opacity = v);
+        right.Controls.Add(MakeLabel("ИЗБРАННОЕ:", 20, 277, 8.5f, true, false));
+        favoritesStrip.Location = new Point(110, 266);
+        favoritesStrip.Size = new Size(490, 44);
+        favoritesStrip.WrapContents = false;
+        right.Controls.Add(favoritesStrip);
+        RebuildFavoritesStrip();
 
-        var reset = MakeButton("Сбросить параметры", new Point(20, 548), new Size(220, 38));
+        var toCatalog = MakeButton("Открыть каталог прицелов →", new Point(14, 316), new Size(580, 30));
+        toCatalog.Click += (_, _) => ShowPage(2);
+        right.Controls.Add(toCatalog);
+
+        right.Controls.Add(SectionTitle("ТОЧНАЯ НАСТРОЙКА", 20, 356));
+        AddSlider(right, "Размер", sizeSlider, sizeValue, 2, 36, settings.Size, 18, 388, 268, v => settings.Size = v);
+        AddSlider(right, "Разрыв", gapSlider, gapValue, 0, 24, settings.Gap, 302, 388, 268, v => settings.Gap = v);
+        AddSlider(right, "Толщина", thicknessSlider, thicknessValue, 1, 8, settings.Thickness, 18, 478, 268, v => settings.Thickness = v);
+        AddSlider(right, "Прозрачность", opacitySlider, opacityValue, 10, 100, settings.Opacity, 302, 478, 268, v => settings.Opacity = v);
+
+        var reset = MakeButton("Сбросить параметры", new Point(20, 578), new Size(220, 38));
         reset.Click += (_, _) =>
         {
             settings.PerStyle.Clear();
@@ -488,13 +672,13 @@ public sealed class MainForm : Form
             settings.Thickness = 2;
             settings.Gap = 5;
             settings.Opacity = 100;
-            settings.ColorArgb = palette[0].ToArgb();
+            settings.ColorArgb = (Theme.Current.Name == "Светлая" ? Color.Black : Color.White).ToArgb();
             selectedPreset = 3;
             SyncControls();
             ApplyAll();
         };
         right.Controls.Add(reset);
-        right.Controls.Add(MakeLabel("Изменения сохраняются автоматически", 302, 558, 8f));
+        right.Controls.Add(MakeLabel("Изменения сохраняются автоматически", 302, 618, 8.5f));
     }
 
     private void AddSlider(Control parent, string title, GlassSlider slider, FlatLabel valueLabel,
@@ -502,7 +686,7 @@ public sealed class MainForm : Form
     {
         var group = new TransPanel { Location = new Point(x, y), Size = new Size(groupWidth, 76) };
 
-        var name = MakeLabel(title.ToUpperInvariant(), 10, 7, 8f, true, true);
+        var name = MakeLabel(title.ToUpperInvariant(), 10, 6, 8.5f, true, true);
 
         valueLabel.AutoSizeToText = false;
         valueLabel.Dim = false;
@@ -623,7 +807,7 @@ public sealed class MainForm : Form
         pixelGrid.CellsChanged += (_, _) => OnGridChanged();
         left.Controls.Add(pixelGrid);
 
-        left.Controls.Add(MakeLabel("Левая кнопка — рисовать,  правая — стирать", 24, 484, 8.5f));
+        left.Controls.Add(MakeLabel("Левая кнопка — рисовать,  правая — стирать", 24, 483, 8.5f));
 
         var clear = MakeButton("Очистить", new Point(24, 520), new Size(130, 38));
         clear.Click += (_, _) => LoadGridAndApply(new string('0', ReticleRenderer.GridN * ReticleRenderer.GridN));
@@ -653,14 +837,14 @@ public sealed class MainForm : Form
         right.Controls.Add(editorPreview);
 
         editorState.Dim = false;
-        editorState.Font = new Font("Segoe UI Semibold", 9.5F);
+        editorState.Font = UiFont.Make(9.5f, true);
         editorState.Location = new Point(20, 280);
         right.Controls.Add(editorState);
 
         AddSlider(right, "Масштаб пикселя", scaleSlider, scaleValue, 1, 8, settings.CustomScale, 18, 316, 386, v => settings.CustomScale = v);
 
         // Symmetry row.
-        right.Controls.Add(MakeLabel("Симметрия", 20, 410, 9.5f, true, false));
+        right.Controls.Add(MakeLabel("Симметрия", 20, 409, 9f, true, false));
         right.Controls.Add(MakeLabel("Рисовать зеркально по обеим осям", 20, 434, 8.5f));
         var symmetry = new ToggleSwitch { Location = new Point(422 - 20 - 46, 412) };
         symmetry.CheckedChanged += (_, _) => pixelGrid.Symmetry = symmetry.Checked;
@@ -676,7 +860,7 @@ public sealed class MainForm : Form
         };
         right.Controls.Add(use);
 
-        right.Controls.Add(MakeLabel("Цвет и прозрачность — на вкладке «Прицел».", 20, 546, 8.5f));
+        right.Controls.Add(MakeLabel("Цвет и прозрачность — на вкладке «Прицел».", 20, 545, 8.5f));
         right.Controls.Add(MakeLabel("Прицел применяется сразу при рисовании.", 20, 568, 8.5f));
     }
 
@@ -695,7 +879,300 @@ public sealed class MainForm : Form
         ApplyAll();
     }
 
-    // ── Page 3: settings ──
+    // ── Page 3: crosshair catalog ──
+
+    private void BuildCatalogPage(Control page)
+    {
+        var sidebar = MakeCard(16, 8, 200, 632);
+        page.Controls.Add(sidebar);
+        sidebar.Controls.Add(SectionTitle("КАТЕГОРИИ", 16, 16));
+
+        string[] categories = { "Все", "Точки", "Кольца", "Кресты", "Фигуры", "Комбинированные", "★ Избранное" };
+        for (int i = 0; i < categories.Length; i++)
+        {
+            string category = categories[i];
+            var button = MakeButton(category, new Point(16, 56 + i * 46), new Size(168, 36));
+            button.Click += (_, _) => ShowCatalogCategory(category);
+            sidebar.Controls.Add(button);
+            categoryButtons.Add(button);
+        }
+
+        sidebar.Controls.Add(SectionTitle("ПРОФИЛИ", 16, 380));
+        var saveProfile = MakeButton("+ Сохранить профиль", new Point(16, 408), new Size(168, 34));
+        saveProfile.Click += (_, _) => SaveProfile();
+        sidebar.Controls.Add(saveProfile);
+
+        profilePanel.Location = new Point(16, 450);
+        profilePanel.Size = new Size(168, 168);
+        profilePanel.WrapContents = false;
+        sidebar.Controls.Add(profilePanel);
+        RebuildProfiles();
+
+        var library = MakeCard(232, 8, 692, 632);
+        page.Controls.Add(library);
+        library.Controls.Add(SectionTitle("КАТАЛОГ ПРИЦЕЛОВ", 18, 16));
+
+        catalogViewport.Location = new Point(14, 56);
+        catalogViewport.Size = new Size(646, 560);
+        library.Controls.Add(catalogViewport);
+
+        catalogViewport.MouseWheel += (_, e) => catalogScroll.Value += e.Delta > 0 ? -60 : 60;
+
+        catalogScroll.Location = new Point(668, 56);
+        catalogScroll.Size = new Size(12, 560);
+        catalogScroll.ValueChanged += (_, _) => catalogPanel.Location = new Point(0, -catalogScroll.Value);
+        library.Controls.Add(catalogScroll);
+
+        BuildCatalogPanels();
+        ShowCatalogCategory("Все");
+    }
+
+    /// <summary>Scrolls the catalog and leaves a short translucent trail of the previous frame.</summary>
+    private void DoCatalogScroll(int delta)
+    {
+        if (catalogScroll.MaxValue <= 0) return;
+        int old = catalogScroll.Value;
+        int next = Mth.Clamp(old + (delta > 0 ? -60 : 60), 0, catalogScroll.MaxValue);
+        if (next == old) return;
+
+        if (scrollBlurShot == null || scrollBlurShot.Size != catalogViewport.ClientSize)
+        {
+            scrollBlurShot?.Dispose();
+            scrollBlurShot = new Bitmap(catalogViewport.ClientSize.Width, catalogViewport.ClientSize.Height);
+        }
+        catalogViewport.DrawToBitmap(scrollBlurShot, catalogViewport.ClientRectangle);
+
+        scrollBlur.Image = scrollBlurShot;
+        scrollBlurBaseShift = (next - old) / 2;
+        scrollBlur.ShiftY = scrollBlurBaseShift;
+        scrollBlur.Alpha = 42;
+        scrollBlur.Visible = true;
+
+        catalogScroll.Value = next;
+        scrollBlurStart = Environment.TickCount;
+        scrollBlurTimer.Stop();
+        scrollBlurTimer.Start();
+    }
+
+    private void SyncCatalogScroll()
+    {
+        catalogScroll.Maximum = Math.Max(1, catalogPanel.Height);
+        catalogScroll.Viewport = catalogViewport.ClientSize.Height;
+        catalogScroll.Value = -catalogPanel.Location.Y;
+    }
+
+    private void SaveProfile()
+    {
+        var profile = new ReticleProfile
+        {
+            Name = "Профиль " + (settings.Profiles.Count + 1),
+            Style = settings.Style,
+            Size = settings.Size,
+            Thickness = settings.Thickness,
+            Gap = settings.Gap,
+            Opacity = settings.Opacity,
+            ColorArgb = settings.ColorArgb,
+            CustomScale = settings.CustomScale,
+            CustomGrid = settings.CustomGrid
+        };
+        settings.Profiles.Add(profile);
+        SaveSettings();
+        RebuildProfiles();
+    }
+
+    private void ApplyProfile(ReticleProfile profile)
+    {
+        settings.Style = profile.Style;
+        settings.Size = Mth.Clamp(profile.Size, 2, 36);
+        settings.Thickness = Mth.Clamp(profile.Thickness, 1, 8);
+        settings.Gap = Mth.Clamp(profile.Gap, 0, 24);
+        settings.Opacity = Mth.Clamp(profile.Opacity, 10, 100);
+        settings.ColorArgb = profile.ColorArgb;
+        settings.CustomScale = Mth.Clamp(profile.CustomScale, 1, 8);
+        if (profile.CustomGrid.Length == ReticleRenderer.GridN * ReticleRenderer.GridN)
+            settings.CustomGrid = profile.CustomGrid;
+        settings.HasSelection = true;
+        selectedPreset = -1;
+        catalogSelectedName = profile.Name;
+        pixelGrid.Load(settings.CustomGrid);
+        SyncControls();
+        ApplyAll();
+        SaveSettings();
+    }
+
+    private void RebuildProfiles()
+    {
+        foreach (var c in profilePanel.Controls.Cast<Control>().ToList()) c.Dispose();
+        profilePanel.Controls.Clear();
+        foreach (var profile in settings.Profiles)
+        {
+            var button = MakeButton(profile.Name, Point.Empty, new Size(168, 30));
+            button.Click += (_, _) => ApplyProfile(profile);
+            button.MouseUp += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Right) return;
+                settings.Profiles.Remove(profile);
+                SaveSettings();
+                RebuildProfiles();
+            };
+            profilePanel.Controls.Add(button);
+        }
+    }
+
+    // Every category has its own ready-made panel: switching is just Visible = true/false.
+    private void BuildCatalogPanels()
+    {
+        var categories = new List<string> { "Все" };
+        categories.AddRange(Catalog.Select(x => x.Category).Distinct());
+        categories.Add("★ Избранное");
+
+        foreach (string category in categories.Distinct())
+        {
+            IEnumerable<CatalogItem> items = category == "Все" ? Catalog
+                : category == "★ Избранное" ? Catalog.Where(x => settings.Favorites.Contains(x.Preset.Name))
+                : Catalog.Where(x => x.Category == category);
+
+            var panel = CreateCatalogPanel(items, out var tiles);
+            catalogPanels[category] = panel;
+            catalogTilesByCategory[category] = tiles;
+        }
+    }
+
+    private TransFlow CreateCatalogPanel(IEnumerable<CatalogItem> items, out List<PresetTile> tiles)
+    {
+        var panel = new TransFlow
+        {
+            Location = Point.Empty,
+            Size = new Size(646, 560),
+            WrapContents = true,
+            AutoScroll = false,
+            Visible = false
+        };
+        tiles = new List<PresetTile>();
+        foreach (var item in items)
+        {
+            var tile = CreateCatalogTile(item);
+            panel.Controls.Add(tile);
+            tiles.Add(tile);
+        }
+        int columns = Math.Max(1, (panel.ClientSize.Width - 12) / 156);
+        int rows = (int)Math.Ceiling(tiles.Count / (float)columns);
+        panel.Height = Math.Max(catalogViewport.ClientSize.Height, rows * 76 + 12);
+        panel.MouseWheel += (_, e) => catalogScroll.Value += e.Delta > 0 ? -60 : 60;
+        catalogViewport.Controls.Add(panel);
+        return panel;
+    }
+
+    private PresetTile CreateCatalogTile(CatalogItem item)
+    {
+        var tile = new PresetTile(item.Preset)
+        {
+            Size = new Size(150, 64),
+            Margin = new Padding(6),
+            Tag = item.Category,
+            AccentColor = Color.FromArgb(settings.ColorArgb),
+            Favorite = settings.Favorites.Contains(item.Preset.Name)
+        };
+        tile.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left) ApplyCatalogItem(item.Preset, tile);
+            else if (e.Button == MouseButtons.Right) ToggleFavorite(item.Preset.Name);
+        };
+        return tile;
+    }
+
+    private void ToggleFavorite(string name)
+    {
+        if (!settings.Favorites.Remove(name)) settings.Favorites.Add(name);
+        foreach (var list in catalogTilesByCategory.Values)
+            foreach (var tile in list)
+                tile.Favorite = settings.Favorites.Contains(tile.Preset.Name);
+
+        RebuildFavoritesPanel();
+        RebuildFavoritesStrip();
+        SaveSettings();
+        catalogViewport.Invalidate(true);
+    }
+
+    /// <summary>Favourite crosshairs are pinned right on the first tab, under the preset grid.</summary>
+    private void RebuildFavoritesStrip()
+    {
+        foreach (var c in favoritesStrip.Controls.Cast<Control>().ToList()) c.Dispose();
+        favoritesStrip.Controls.Clear();
+        foreach (string name in settings.Favorites)
+        {
+            var item = Catalog.FirstOrDefault(x => x.Preset.Name == name);
+            if (item == null) continue;
+            var button = MakeButton(name, Point.Empty, new Size(128, 32));
+            button.Click += (_, _) => ApplyCatalogItem(item.Preset, null);
+            favoritesStrip.Controls.Add(button);
+        }
+    }
+
+    private void RebuildFavoritesPanel()
+    {
+        if (catalogPanels.TryGetValue("★ Избранное", out var old))
+        {
+            catalogViewport.Controls.Remove(old);
+            old.Dispose();
+            catalogPanels.Remove("★ Избранное");
+            catalogTilesByCategory.Remove("★ Избранное");
+        }
+
+        var panel = CreateCatalogPanel(Catalog.Where(x => settings.Favorites.Contains(x.Preset.Name)), out var tiles);
+        catalogPanels["★ Избранное"] = panel;
+        catalogTilesByCategory["★ Избранное"] = tiles;
+        if (catalogCategory == "★ Избранное")
+        {
+            catalogPanel = panel;
+            panel.Visible = true;
+        }
+    }
+
+    private void ShowCatalogCategory(string category)
+    {
+        catalogCategory = category;
+        foreach (var kv in catalogPanels) kv.Value.Visible = kv.Key == category;
+        catalogPanel = catalogPanels[category];
+        foreach (var button in categoryButtons)
+        {
+            button.ResetAnimations();
+            button.Selected = button.Text == category;
+            button.Invalidate();
+        }
+        catalogScroll.Value = 0;
+        catalogPanel.Location = Point.Empty;
+        SyncCatalogScroll();
+    }
+
+    private void ApplyCatalogItem(ReticlePreset preset, PresetTile? tile)
+    {
+        settings.HasSelection = true;
+        settings.Style = preset.Style;
+        if (settings.PerPreset.TryGetValue(preset.Name, out var saved))
+        {
+            settings.Size = Mth.Clamp(saved.Size, 2, 36);
+            settings.Thickness = Mth.Clamp(saved.Thickness, 1, 8);
+            settings.Gap = Mth.Clamp(saved.Gap, 0, 24);
+        }
+        else
+        {
+            settings.Size = preset.Size;
+            settings.Thickness = preset.Thickness;
+            settings.Gap = preset.Gap;
+        }
+        selectedPreset = -1;
+        catalogSelectedName = preset.Name;
+
+        foreach (var list in catalogTilesByCategory.Values)
+            foreach (var t in list) t.Selected = ReferenceEquals(t, tile);
+
+        SyncControls();
+        ApplyAll();
+        ShowPage(0);
+    }
+
+    // ── Page 4: settings ──
 
     private void BuildSettingsPage(Control page)
     {
@@ -715,7 +1192,7 @@ public sealed class MainForm : Form
             UpdateAnimation();
             SaveSettings();
         });
-        general.Controls.Add(MakeLabel("Выйти из программы можно через значок в трее → «Выход».", 20, 262, 8.5f));
+        general.Controls.Add(MakeLabel("Выйти из программы можно через значок в трее → «Выход».", 20, 261, 8.5f));
 
         var themes = MakeCard(472, 8, 452, 300);
         page.Controls.Add(themes);
@@ -731,7 +1208,7 @@ public sealed class MainForm : Form
                 Selected = def.Name == Theme.Current.Name,
                 Location = new Point(20 + (i % 2) * 208, 60 + (i / 2) * 56),
                 Size = new Size(196, 44),
-                Font = new Font("Segoe UI", 9.5F)
+                Font = UiFont.Make(9.5f)
             };
             string themeName = def.Name;
             chip.Click += (_, _) => ApplyTheme(themeName);
@@ -743,18 +1220,51 @@ public sealed class MainForm : Form
         var games = MakeCard(16, 324, 908, 190);
         page.Controls.Add(games);
         games.Controls.Add(SectionTitle("ИГРЫ И ПОЛНЫЙ ЭКРАН", 20, 17));
-        games.Controls.Add(MakeLabel("Прицел виден в режиме «Полноэкранный оконный» (Fullscreen Windowed / Borderless).", 20, 54, 9.5f, false, false));
-        games.Controls.Add(MakeLabel("Counter-Strike 2:  Настройки → Видео → Режим экрана → «Полноэкранный оконный».", 20, 84, 9f));
-        games.Controls.Add(MakeLabel("Fortnite:  Настройки → Видео → Режим окна → «Оконный полноэкранный» (Windowed Fullscreen).", 20, 108, 9f));
-        games.Controls.Add(MakeLabel("В настоящем эксклюзивном полноэкранном режиме Windows не показывает чужие окна поверх игры.", 20, 142, 8.5f));
+        games.Controls.Add(MakeLabel("Прицел виден в режиме «Полноэкранный оконный» (Fullscreen Windowed / Borderless).", 20, 52, 9f, false, false));
+        games.Controls.Add(MakeLabel("Counter-Strike 2:  Настройки → Видео → Режим экрана → «Полноэкранный оконный».", 20, 83, 8.5f));
+        games.Controls.Add(MakeLabel("Fortnite:  Настройки → Видео → Режим окна → «Оконный полноэкранный» (Windowed Fullscreen).", 20, 108, 8.5f));
+        games.Controls.Add(MakeLabel("В настоящем эксклюзивном полноэкранном режиме Windows не показывает чужие окна поверх игры.", 20, 141, 8.5f));
         games.Controls.Add(MakeLabel("Это ограничение системы: обойти его можно только внедрением в игру, а это риск бана.", 20, 162, 8.5f));
+
+        var rpcCard = MakeCard(16, 524, 908, 108);
+        page.Controls.Add(rpcCard);
+        rpcCard.Controls.Add(SectionTitle("DISCORD RPC", 20, 12));
+        rpcCard.Controls.Add(MakeLabel("ID приложения (18 цифр):", 20, 44, 8.5f));
+        var idBox = new TextBox
+        {
+            Text = settings.DiscordAppId,
+            Location = new Point(20, 66),
+            Size = new Size(320, 24),
+            Font = UiFont.Make(9f),
+            BackColor = Theme.SelFill,
+            ForeColor = Theme.Text,
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        idBox.TextChanged += (_, _) =>
+        {
+            settings.DiscordAppId = idBox.Text;
+            rpc?.SetConfig(settings.DiscordAppId, settings.DiscordRpcEnabled);
+            SaveSettings();
+        };
+        rpcCard.Controls.Add(idBox);
+
+        rpcCard.Controls.Add(MakeLabel("Показывать в Discord", 380, 48, 9f, true, false));
+        rpcCard.Controls.Add(MakeLabel("Вкладка и выбранный прицел", 380, 70, 8.5f));
+        var rpcToggle = new ToggleSwitch { Location = new Point(842, 52), Checked = settings.DiscordRpcEnabled };
+        rpcToggle.CheckedChanged += (_, _) =>
+        {
+            settings.DiscordRpcEnabled = rpcToggle.Checked;
+            rpc?.SetConfig(settings.DiscordAppId, rpcToggle.Checked);
+            SaveSettings();
+        };
+        rpcCard.Controls.Add(rpcToggle);
     }
 
     private void AddToggleRow(Control card, string title, string description, int y, int cardWidth,
         bool value, Action<bool> onChanged)
     {
-        card.Controls.Add(MakeLabel(title, 20, y, 10f, true, false));
-        card.Controls.Add(MakeLabel(description, 20, y + 26, 8.5f));
+        card.Controls.Add(MakeLabel(title, 20, y, 9.5f, true, false));
+        card.Controls.Add(MakeLabel(description, 20, y + 28, 8.5f));
         var toggle = new ToggleSwitch { Location = new Point(cardWidth - 20 - 46, y + 4), Checked = value };
         toggle.CheckedChanged += (_, _) => onChanged(toggle.Checked);
         card.Controls.Add(toggle);
@@ -764,6 +1274,16 @@ public sealed class MainForm : Form
     {
         settings.ThemeName = name;
         Theme.Apply(name);
+
+        // White theme: crosshair must be black by default; dark themes go back to white.
+        bool light = name == "Светлая";
+        if (light && settings.ColorArgb == Color.White.ToArgb())
+            settings.ColorArgb = Color.Black.ToArgb();
+        else if (!light && settings.ColorArgb == Color.Black.ToArgb())
+            settings.ColorArgb = Color.White.ToArgb();
+        RebuildColorSwatches();
+        ApplyAll();
+
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         foreach (var chip in themeButtons) chip.Selected = chip.Text == name;
@@ -776,6 +1296,7 @@ public sealed class MainForm : Form
 
     private void SelectPreset(int index)
     {
+        catalogSelectedName = null;
         selectedPreset = index;
         settings.HasSelection = true;
         var preset = presets[index];
@@ -816,7 +1337,11 @@ public sealed class MainForm : Form
 
         bool custom = settings.Style == ReticleStyle.Custom;
         bool chosen = settings.IsSelected;
-        selectedName.Text = !chosen ? "Прицел не выбран" : custom ? "Свой прицел" : presets[selectedPreset].Name;
+        bool knownPreset = selectedPreset >= 0 && selectedPreset < presets.Length;
+        selectedName.Text = !chosen ? "Прицел не выбран"
+            : custom ? "Свой прицел"
+            : knownPreset ? presets[selectedPreset].Name
+            : catalogSelectedName ?? settings.Style.ToString();
         editorState.Text = custom && chosen ? "● Свой прицел активен" : "○ Свой прицел не используется";
 
         Color current = Color.FromArgb(settings.ColorArgb);
@@ -826,18 +1351,28 @@ public sealed class MainForm : Form
             presetButtons[i].AccentColor = current;
             presetButtons[i].Invalidate();
         }
+        // Catalog tiles must follow the chosen colour too (they were created with the old one).
+        foreach (var list in catalogTilesByCategory.Values)
+            foreach (var tile in list)
+            {
+                tile.AccentColor = current;
+                tile.Invalidate();
+            }
         UpdateColorSelection();
     }
 
     private void StoreCurrentStyle()
     {
         if (!settings.IsSelected) return;
-        settings.PerStyle[settings.Style] = new StyleParams
+        var p = new StyleParams
         {
             Size = settings.Size,
             Thickness = settings.Thickness,
             Gap = settings.Gap
         };
+        settings.PerStyle[settings.Style] = p;
+        if (catalogSelectedName is string name)
+            settings.PerPreset[name] = p;
     }
 
     private void ApplyAll()
@@ -847,6 +1382,7 @@ public sealed class MainForm : Form
         preview.Invalidate();
         editorPreview.Invalidate();
         UpdateLabels();
+        UpdateRpcPresence();
         ScheduleSave();
     }
 
@@ -889,10 +1425,17 @@ public sealed class MainForm : Form
             settings.CustomScale = Mth.Clamp(loaded.CustomScale, 1, 8);
             settings.CloseToTray = loaded.CloseToTray;
             settings.AnimatedBackground = loaded.AnimatedBackground;
-            settings.ThemeName = loaded.ThemeName ?? "Чёрная";
+            settings.DiscordRpcEnabled = loaded.DiscordRpcEnabled;
+            settings.DiscordAppId = loaded.DiscordAppId;
+            // First run of this build: reset to the exact system24 default theme.
+            bool firstNewRun = !File.Exists(SettingsPath) || !File.ReadAllText(SettingsPath).Contains("DiscordAppId=");
+            settings.ThemeName = firstNewRun ? "Чёрная" : loaded.ThemeName ?? "Чёрная";
             if (loaded.CustomGrid != null && loaded.CustomGrid.Length == ReticleRenderer.GridN * ReticleRenderer.GridN)
                 settings.CustomGrid = loaded.CustomGrid;
             settings.CustomColors.AddRange(loaded.CustomColors.Distinct().Take(MaxCustomColors));
+            settings.Profiles.AddRange(loaded.Profiles);
+            settings.Favorites.AddRange(loaded.Favorites);
+            foreach (var kv in loaded.PerPreset) settings.PerPreset[kv.Key] = kv.Value;
             foreach (var kv in loaded.PerStyle)
                 settings.PerStyle[kv.Key] = new StyleParams
                 {
@@ -901,6 +1444,23 @@ public sealed class MainForm : Form
                     Gap = Mth.Clamp(kv.Value.Gap, 0, 24)
                 };
         }
+
+        // First run of the system24 build: clean default crosshair + exact default theme.
+        bool freshBuild = !File.Exists(SettingsPath) || !File.ReadAllText(SettingsPath).Contains("DiscordAppId=");
+        if (freshBuild)
+        {
+            settings.ThemeName = "Чёрная";
+            settings.Style = ReticleStyle.CrossDot;
+            settings.HasSelection = true;
+            settings.Size = 9;
+            settings.Thickness = 2;
+            settings.Gap = 5;
+            settings.ColorArgb = Color.White.ToArgb();
+        }
+
+        if (settings.ThemeName == "Светлая" && settings.ColorArgb == Color.White.ToArgb())
+            settings.ColorArgb = Color.Black.ToArgb();
+
         StoreCurrentStyle();
     }
 

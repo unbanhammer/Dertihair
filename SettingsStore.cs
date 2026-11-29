@@ -40,6 +40,45 @@ internal static class SettingsStore
                     case "ThemeName": s.ThemeName = val; break;
                     case "CloseToTray": if (bool.TryParse(val, out bool tray)) s.CloseToTray = tray; break;
                     case "AnimatedBackground": if (bool.TryParse(val, out bool anim)) s.AnimatedBackground = anim; break;
+                    case "DiscordRpcEnabled": if (bool.TryParse(val, out bool rpc)) s.DiscordRpcEnabled = rpc; break;
+                    case "DiscordAppId": s.DiscordAppId = val; break;
+                    case "Favorites":
+                        s.Favorites = val.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Select(Uri.UnescapeDataString).ToList();
+                        break;
+                    case "PerPreset":
+                        foreach (string entry in val.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            string[] f = entry.Split('=');
+                            string[] nums = f.Length > 1 ? f[1].Split(',') : new string[0];
+                            if (f.Length != 2 || nums.Length != 3) continue;
+                            s.PerPreset[Uri.UnescapeDataString(f[0])] = new StyleParams
+                            {
+                                Size = Int(nums[0], 9),
+                                Thickness = Int(nums[1], 2),
+                                Gap = Int(nums[2], 5)
+                            };
+                        }
+                        break;
+                    case "Profiles":
+                        foreach (string entry in val.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            string[] f = entry.Split(',');
+                            if (f.Length < 9) continue;
+                            s.Profiles.Add(new ReticleProfile
+                            {
+                                Name = Uri.UnescapeDataString(f[0]),
+                                Style = Enum.TryParse(f[1], out ReticleStyle profileStyle) ? profileStyle : ReticleStyle.CrossDot,
+                                Size = Int(f[2], 9),
+                                Thickness = Int(f[3], 2),
+                                Gap = Int(f[4], 5),
+                                Opacity = Int(f[5], 100),
+                                ColorArgb = Int(f[6], -1),
+                                CustomScale = Int(f[7], 2),
+                                CustomGrid = f[8]
+                            });
+                        }
+                        break;
                     case "CustomColors":
                         s.CustomColors = val.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                             .Select(x => Int(x, 0)).ToList();
@@ -109,6 +148,14 @@ internal static class SettingsStore
                 "ThemeName=" + s.ThemeName,
                 "CloseToTray=" + (s.CloseToTray ? "true" : "false"),
                 "AnimatedBackground=" + (s.AnimatedBackground ? "true" : "false"),
+                "DiscordRpcEnabled=" + (s.DiscordRpcEnabled ? "true" : "false"),
+                "DiscordAppId=" + s.DiscordAppId,
+                "Favorites=" + string.Join(",", s.Favorites.Select(Uri.EscapeDataString)),
+                "PerPreset=" + string.Join(";", s.PerPreset.Select(kv =>
+                    Uri.EscapeDataString(kv.Key) + "=" + kv.Value.Size + "," + kv.Value.Thickness + "," + kv.Value.Gap)),
+                "Profiles=" + string.Join(";", s.Profiles.Select(p =>
+                    Uri.EscapeDataString(p.Name) + "," + p.Style + "," + p.Size + "," + p.Thickness + "," +
+                    p.Gap + "," + p.Opacity + "," + p.ColorArgb + "," + p.CustomScale + "," + p.CustomGrid)),
                 "CustomColors=" + string.Join(",", s.CustomColors.Select(c => c.ToString(CultureInfo.InvariantCulture)))
             };
             if (s.HasSelection.HasValue) lines.Add("HasSelection=" + (s.HasSelection.Value ? "true" : "false"));

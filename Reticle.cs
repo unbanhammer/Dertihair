@@ -10,7 +10,7 @@ namespace CrosshairDot;
 
 public enum ReticleStyle
 {
-    Dot, Ring, Cross, CrossDot, Square, Diamond, TShape, Ticks, CircleCross, Custom
+    Dot, Ring, Cross, CrossDot, Square, Diamond, TShape, Ticks, CircleCross, XCross, YShape, Custom
 }
 
 public sealed record ReticlePreset(string Name, ReticleStyle Style, int Size, int Thickness, int Gap);
@@ -20,6 +20,20 @@ public sealed class StyleParams
     public int Size { get; set; }
     public int Thickness { get; set; }
     public int Gap { get; set; }
+}
+
+/// <summary>A saved crosshair setup that can be restored with one click.</summary>
+public sealed class ReticleProfile
+{
+    public string Name { get; set; } = "Профиль";
+    public ReticleStyle Style { get; set; }
+    public int Size { get; set; }
+    public int Thickness { get; set; }
+    public int Gap { get; set; }
+    public int Opacity { get; set; }
+    public int ColorArgb { get; set; }
+    public int CustomScale { get; set; }
+    public string CustomGrid { get; set; } = "";
 }
 
 public sealed class UserSettings
@@ -44,9 +58,19 @@ public sealed class UserSettings
     public string CustomGrid { get; set; } = ReticleRenderer.DefaultGrid();
     public int CustomScale { get; set; } = 2;
 
+    public List<ReticleProfile> Profiles { get; set; } = new();
+    public List<string> Favorites { get; set; } = new();
+
+    // Per-crosshair sizes, keyed by preset name (two different dots keep different sizes).
+    public Dictionary<string, StyleParams> PerPreset { get; set; } = new();
+
     public string ThemeName { get; set; } = "Чёрная";
     public bool CloseToTray { get; set; } = true;
     public bool AnimatedBackground { get; set; } = true;
+
+    // Discord Rich Presence (application ID from the Discord Developer Portal).
+    public bool DiscordRpcEnabled { get; set; } = true;
+    public string DiscordAppId { get; set; } = DiscordRpc.PlaceholderId;
 
     public bool IsSelected => HasSelection != false;
 
@@ -147,6 +171,29 @@ public static class ReticleRenderer
                 g.DrawLine(pen, cx + r - 1, cy, cx + r + size * 0.25f, cy);
                 break;
 
+            case ReticleStyle.XCross:
+                {
+                    float a = gap * 0.7071068f;
+                    float b = (gap + size) * 0.7071068f;
+                    g.DrawLine(pen, cx - a, cy - a, cx - b, cy - b);
+                    g.DrawLine(pen, cx + a, cy - a, cx + b, cy - b);
+                    g.DrawLine(pen, cx - a, cy + a, cx - b, cy + b);
+                    g.DrawLine(pen, cx + a, cy + a, cx + b, cy + b);
+                    break;
+                }
+
+            case ReticleStyle.YShape:
+                {
+                    float a = gap * 0.866f;
+                    float b = (gap + size) * 0.866f;
+                    float ay = gap * 0.5f;
+                    float by = (gap + size) * 0.5f;
+                    g.DrawLine(pen, cx, cy - gap, cx, cy - gap - size);
+                    g.DrawLine(pen, cx - a, cy + ay, cx - b, cy + by);
+                    g.DrawLine(pen, cx + a, cy + ay, cx + b, cy + by);
+                    break;
+                }
+
             case ReticleStyle.Custom:
                 if (customGrid != null && customGrid.Length >= GridN * GridN)
                 {
@@ -180,10 +227,18 @@ public sealed record ThemeDef(string Name, Color Bg, Color Border, Color BorderS
 
 public static class Theme
 {
-    private static ThemeDef Dark(string name, Color accent) => new(name,
-        Color.Black, Color.FromArgb(62, 62, 69), Color.FromArgb(34, 34, 40), accent,
-        Color.FromArgb(232, 232, 236), Color.FromArgb(135, 135, 145), Color.FromArgb(52, 52, 58),
-        Color.FromArgb(170, 170, 180), Color.FromArgb(22, 22, 26), Color.White);
+    /// <summary>Exact system24 palette (oklch values converted to sRGB).</summary>
+    private static ThemeDef System24(string name, Color accent) => new(name,
+        Color.FromArgb(20, 20, 20),     // --bg-4
+        Color.FromArgb(38, 38, 38),     // --bg-2 / normal border (active = 20% hover)
+        Color.FromArgb(29, 29, 29),     // --bg-3 / light border (hover = 10% hover)
+        accent,
+        Color.FromArgb(238, 238, 238),  // --text-1
+        Color.FromArgb(174, 174, 174),  // --text-3
+        Color.FromArgb(38, 38, 38),     // --bg-2
+        Color.FromArgb(128, 128, 128),  // --text-4
+        Color.FromArgb(48, 48, 48),     // --bg-1
+        Color.FromArgb(111, 111, 111)); // --hover base (used by the particle layer)
 
     public static readonly ThemeDef[] All;
 
@@ -191,13 +246,13 @@ public static class Theme
     {
         All = new[]
         {
-            Dark("Чёрная", Color.FromArgb(157, 92, 255)),
-            Dark("Синяя", Color.FromArgb(70, 150, 255)),
-            Dark("Зелёная", Color.FromArgb(0, 220, 150)),
-            Dark("Красная", Color.FromArgb(255, 70, 90)),
+            System24("Чёрная", Color.FromArgb(181, 137, 214)),   // --purple-2
+            System24("Синяя", Color.FromArgb(53, 175, 201)),     // --blue-2
+            System24("Зелёная", Color.FromArgb(59, 182, 147)),   // --green-2
+            System24("Красная", Color.FromArgb(223, 122, 155)),  // --red-2
             new ThemeDef("Светлая",
-                Color.FromArgb(245, 245, 248), Color.FromArgb(186, 186, 196), Color.FromArgb(216, 216, 224),
-                Color.FromArgb(120, 60, 230), Color.FromArgb(22, 22, 28), Color.FromArgb(105, 105, 118),
+                Color.FromArgb(245, 245, 248), Color.FromArgb(40, 40, 46), Color.FromArgb(190, 190, 198),
+                Color.FromArgb(120, 60, 230), Color.FromArgb(22, 22, 28), Color.FromArgb(88, 88, 100),
                 Color.FromArgb(206, 206, 214), Color.FromArgb(92, 92, 104), Color.FromArgb(226, 226, 234),
                 Color.FromArgb(40, 40, 52))
         };
