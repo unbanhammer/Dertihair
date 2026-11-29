@@ -1,6 +1,6 @@
-\<div align="center"\>
+<div align="center"\>
 
-\<img src="app.ico" width="96" alt="Dertihair logo" /\>
+<img src="app.ico" width="96" alt="Dertihair logo" /\>
 
 # DERTIHAIR
 
@@ -8,7 +8,7 @@
 
 Platform .NET Framework UI Tiny
 
-\</div\>
+</div\>
 
 ---
 
