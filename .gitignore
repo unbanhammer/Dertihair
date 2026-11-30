@@ -1,0 +1,31 @@
+# Visual Studio / Rider
+.vs/
+[Bb]in/
+[Oo]bj/
+.idea/
+*.user
+*.suo
+
+# Build output
+[Dd]ebug/
+[R]elease/
+x64/
+x86/
+
+# Inno Setup installer
+installer/
+
+# Distribution builds
+dist/
+
+# Temporary files
+*.tmp
+*.log
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Build reports
+*.coverage
+*.trx
+TestResult/
