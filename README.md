@@ -4,7 +4,7 @@
 
 ## Windows
 
-Скачайте `Dertihair-1.0.0-3-windows-x64-setup.exe` из релизов и запустите. Ставится в `%LocalAppData%\Dertihair`, без прав администратора. Ярлык появится в «Пуске».
+Скачайте `Dertihair-1.0.0-4-windows-x64-setup.exe` из релизов и запустите. Ставится в `%LocalAppData%\Dertihair`, без прав администратора. Ярлык появится в «Пуске».
 
 Запуск: `dertihair` (или из «Пуска»). `dertihair --tray` — сразу в трее, `dertihair --quit` — выход.
 
@@ -15,7 +15,7 @@
     sudo pacman -S --needed base-devel
     makepkg -si          # в папке проекта, зависимости подтянутся сами
 
-Или готовый пакет из релизов: `sudo pacman -U dertihair-1.0.0-3-x86_64.pkg.tar.zst`.
+Или готовый пакет из релизов: `sudo pacman -U dertihair-1.0.0-4-x86_64.pkg.tar.zst`.
 
 Настройки: `~/.config/Dertihair/settings.ini`, формат как в Windows-версии: можно скопировать файл из `%AppData%\Dertihair\settings.ini`.
 

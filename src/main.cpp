@@ -9,8 +9,45 @@
 #include <cstdio>
 #include <cstring>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+
+// Если exe падает или молча выходит до окна, последние строки лежат в
+// %AppData%\Dertihair\crash.log - по ним видно, на каком шаге всё встало.
+static QString crashLogPath()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/Dertihair";
+    QDir().mkpath(dir);
+    return dir + "/crash.log";
+}
+
+static void logStage(const char *stage)
+{
+    FILE *f = std::fopen(crashLogPath().toLocal8Bit().constData(), "a");
+    if (!f) return;
+    std::fprintf(f, "%s\n", stage);
+    std::fclose(f);
+}
+
+static LONG WINAPI crashFilter(EXCEPTION_POINTERS *e)
+{
+    FILE *f = std::fopen(crashLogPath().toLocal8Bit().constData(), "a");
+    if (f) {
+        std::fprintf(f, "CRASH code=0x%08lX address=%p\n",
+                     static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
+                     e->ExceptionRecord->ExceptionAddress);
+        std::fclose(f);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_WIN
+    SetUnhandledExceptionFilter(crashFilter);
+    logStage("start");
+#endif
     // GNOME has no layer-shell, and a build without it cannot place a Wayland window: go through XWayland.
 #ifndef Q_OS_WIN
     bool needX = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("GNOME", Qt::CaseInsensitive);
@@ -35,6 +72,9 @@ int main(int argc, char **argv)
     QIcon icon = QIcon::fromTheme("dertihair");
     if (icon.isNull()) icon = QIcon(":/dertihair.png");
     app.setWindowIcon(icon);
+#ifdef Q_OS_WIN
+    logStage("qt initialized");
+#endif
 
     // Single instance: a second launch just asks the running one to show its window.
     QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
@@ -45,13 +85,26 @@ int main(int argc, char **argv)
     const QString socketName =
         dir + "/dertihair-" + qEnvironmentVariable("WAYLAND_DISPLAY", qEnvironmentVariable("DISPLAY")).replace('/', '_');
 #endif
-    QLockFile lock(socketName + ".lock");
+    // Лок-файл только по абсолютному пути: при запуске из «Пуск» рабочий каталог чужой,
+    // относительный путь не даст tryLock сработать, и приложение молча выйдет.
+    QString lockPath = socketName;
+    if (!lockPath.contains(QLatin1Char('/'))) lockPath = dir + "/" + lockPath;
+    QLockFile lock(lockPath + ".lock");
     lock.setStaleLockTime(0);
+    const bool locked = lock.tryLock();
+#ifdef Q_OS_WIN
+    logStage(locked ? "lock ok" : "lock busy");
+#endif
     const bool quitRequest = app.arguments().contains("--quit");
-    if (!lock.tryLock()) {
+    if (!locked) {
         QLocalSocket s;
         s.connectToServer(socketName);
-        if (!s.waitForConnected(1000)) return 1;
+        if (!s.waitForConnected(1000)) {
+#ifdef Q_OS_WIN
+            logStage("second instance, server unreachable");
+#endif
+            return 1;
+        }
         s.write(quitRequest ? "quit" : "show");
         s.waitForBytesWritten(1000);
         return 0;
@@ -64,6 +117,9 @@ int main(int argc, char **argv)
     server.listen(socketName);
 
     MainWindow window;
+#ifdef Q_OS_WIN
+    logStage("main window created");
+#endif
     QObject::connect(&server, &QLocalServer::newConnection, &window, [&] {
         QLocalSocket *s = server.nextPendingConnection();
         QObject::connect(s, &QLocalSocket::readyRead, &window, [s, &window] {
@@ -74,5 +130,8 @@ int main(int argc, char **argv)
         QObject::connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
     });
     if (!app.arguments().contains("--tray")) window.showFromTray();
+#ifdef Q_OS_WIN
+    logStage("entering event loop");
+#endif
     return app.exec();
 }

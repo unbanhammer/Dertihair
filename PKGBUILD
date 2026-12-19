@@ -1,7 +1,7 @@
 # Local package: run `makepkg -si` in this folder.
 pkgname=dertihair
 pkgver=1.0.0
-pkgrel=3
+pkgrel=4
 pkgdesc='Crosshair overlay for X11 and Wayland'
 arch=('x86_64')
 url='https://github.com/unbanhammer/Dertihair'

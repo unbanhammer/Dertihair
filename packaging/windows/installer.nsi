@@ -4,7 +4,7 @@
 
 Unicode true
 Name "Dertihair"
-OutFile "Dertihair-1.0.0-3-windows-x64-setup.exe"
+OutFile "Dertihair-1.0.0-4-windows-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Dertihair"
 InstallDirRegKey HKCU "Software\Dertihair" "InstallDir"
 RequestExecutionLevel user
@@ -24,11 +24,11 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "1.0.0.3"
+VIProductVersion "1.0.0.4"
 VIAddVersionKey "ProductName" "Dertihair"
 VIAddVersionKey "FileDescription" "Dertihair Setup"
-VIAddVersionKey "FileVersion" "1.0.0.3"
-VIAddVersionKey "ProductVersion" "1.0.0.3"
+VIAddVersionKey "FileVersion" "1.0.0.4"
+VIAddVersionKey "ProductVersion" "1.0.0.4"
 VIAddVersionKey "LegalCopyright" "unbanhammer"
 
 Section "Install"
@@ -36,12 +36,12 @@ Section "Install"
   File /r "staging\*.*"
 
   CreateDirectory "$SMPROGRAMS\Dertihair"
-  CreateShortcut "$SMPROGRAMS\Dertihair\Dertihair.lnk" "$INSTDIR\dertihair.exe"
-  CreateShortcut "$SMPROGRAMS\Dertihair\Удалить Dertihair.lnk" "$INSTDIR\Uninstall Dertihair.exe"
+  CreateShortcut "$SMPROGRAMS\Dertihair\Dertihair.lnk" "$INSTDIR\dertihair.exe" "" "$INSTDIR"
+  CreateShortcut "$SMPROGRAMS\Dertihair\Удалить Dertihair.lnk" "$INSTDIR\Uninstall Dertihair.exe" "" "$INSTDIR"
 
   WriteRegStr HKCU "Software\Dertihair" "InstallDir" $INSTDIR
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Dertihair" "DisplayName" "Dertihair"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Dertihair" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Dertihair" "DisplayVersion" "1.0.0.4"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Dertihair" "Publisher" "unbanhammer"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Dertihair" "InstallLocation" $INSTDIR
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Dertihair" "DisplayIcon" "$INSTDIR\dertihair.exe"

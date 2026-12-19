@@ -7,10 +7,16 @@
 QFont uiFont(qreal pt, QFont::Weight weight)
 {
     static const QString family = [] {
+#ifdef Q_OS_WIN
+        // Segoe UI есть в любой Windows и содержит кириллицу; сторонние шрифты на Windows
+        // могут приехать без нужных начертаний, поэтому не рискуем.
+        return QStringLiteral("Segoe UI");
+#else
         const QStringList have = QFontDatabase::families();
         for (const char *f : {"Inter", "Adwaita Sans", "Noto Sans", "Liberation Sans"})
             if (have.contains(QLatin1String(f))) return QString::fromLatin1(f);
         return QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
+#endif
     }();
     QFont f(family);
     f.setPixelSize(qRound(pt * 96 / 72));   // same layout whatever the system font DPI is
@@ -21,10 +27,14 @@ QFont uiFont(qreal pt, QFont::Weight weight)
 QFont monoFont(qreal pt)
 {
     static const QString family = [] {
+#ifdef Q_OS_WIN
+        return QStringLiteral("Consolas");
+#else
         const QStringList have = QFontDatabase::families();
         for (const char *f : {"JetBrains Mono", "JetBrainsMono Nerd Font", "Adwaita Mono", "DejaVu Sans Mono"})
             if (have.contains(QLatin1String(f))) return QString::fromLatin1(f);
         return QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+#endif
     }();
     QFont f(family);
     f.setPixelSize(qRound(pt * 96 / 72));
