@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dertihair
+Comment=Crosshair overlay
+Comment[ru]=Оверлей-прицел
+Exec=dertihair
+Icon=dertihair
+Categories=Utility;
+Terminal=false
