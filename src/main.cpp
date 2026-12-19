@@ -12,6 +12,7 @@
 int main(int argc, char **argv)
 {
     // GNOME has no layer-shell, and a build without it cannot place a Wayland window: go through XWayland.
+#ifndef Q_OS_WIN
     bool needX = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("GNOME", Qt::CaseInsensitive);
 #ifndef HAVE_LAYERSHELL
     needX = true;
@@ -19,6 +20,7 @@ int main(int argc, char **argv)
     if (needX && qEnvironmentVariableIsSet("WAYLAND_DISPLAY") && qEnvironmentVariableIsSet("DISPLAY")
         && !qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "xcb");
+#endif
 
     for (int i = 1; i < argc; ++i)
         if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h")) {
@@ -37,7 +39,12 @@ int main(int argc, char **argv)
     // Single instance: a second launch just asks the running one to show its window.
     QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (dir.isEmpty()) dir = QDir::tempPath();
-    const QString socketName = dir + "/dertihair-" + qEnvironmentVariable("WAYLAND_DISPLAY", qEnvironmentVariable("DISPLAY")).replace('/', '_');
+#ifdef Q_OS_WIN
+    const QString socketName = QStringLiteral("dertihair");   // именованный канал, без пути
+#else
+    const QString socketName =
+        dir + "/dertihair-" + qEnvironmentVariable("WAYLAND_DISPLAY", qEnvironmentVariable("DISPLAY")).replace('/', '_');
+#endif
     QLockFile lock(socketName + ".lock");
     lock.setStaleLockTime(0);
     const bool quitRequest = app.arguments().contains("--quit");

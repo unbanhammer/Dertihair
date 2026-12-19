@@ -3,6 +3,49 @@
 #include <QScreen>
 #include <cmath>
 #include <cstdlib>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+
+// На Windows всё есть через WinAPI: DWM всегда активен, полноэкранное окно ищется по
+// геометрии foreground-окна. Координаты WinAPI физические, QScreenscaled - логические.
+
+bool x11::active() { return true; }
+
+bool x11::composited() { return true; }
+
+QScreen *x11::fullscreenScreen()
+{
+    const HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindowVisible(fg)) return nullptr;
+    RECT r{};
+    if (!GetWindowRect(fg, &r)) return nullptr;
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    if (w < 200 || h < 200) return nullptr;
+
+    const HMONITOR hm = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    if (!hm) return nullptr;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfo(hm, &mi)) return nullptr;
+    const QRect mon(mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                    mi.rcMonitor.bottom - mi.rcMonitor.top);
+    // Полноэкранный закрывает монитор целиком; развёрнутое окно оставляет панель задач.
+    if (r.left > mon.left() + 8 || r.top > mon.top() + 8 || r.right < mon.right() - 8 || r.bottom < mon.bottom() - 8)
+        return nullptr;
+
+    const QPoint centre(r.left + w / 2, r.top + h / 2);
+    for (QScreen *s : QGuiApplication::screens()) {
+        const QRect g = s->geometry();
+        const qreal dpr = s->devicePixelRatio();
+        if (QRect(g.topLeft(), QSize(qRound(g.width() * dpr), qRound(g.height() * dpr))).contains(centre))
+            return s;
+    }
+    return nullptr;
+}
+
+#else
+
 #include <xcb/xcb.h>
 
 namespace {
@@ -74,3 +117,5 @@ QScreen *x11::fullscreenScreen()
     }
     return nullptr;
 }
+
+#endif  // Q_OS_WIN

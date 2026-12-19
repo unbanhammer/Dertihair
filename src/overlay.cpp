@@ -18,7 +18,9 @@ Overlay::Overlay()
     setWindowTitle(QStringLiteral("Dertihair overlay"));
     Qt::WindowFlags flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
                             | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus;
+#ifdef Q_OS_LINUX
     if (x11::active()) flags |= Qt::X11BypassWindowManagerHint;   // override-redirect: above full-screen windows
+#endif
     setWindowFlags(flags);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
@@ -43,7 +45,7 @@ QScreen *Overlay::targetScreen() const
     for (QScreen *s : screens)
         if (s->name() == settings.monitor) return s;
     if (x11::active()) {
-        // На X11 курсор виден всегда: сначала полноэкранная игра, потом монитор с курсором.
+        // На X11 и Windows курсор виден всегда: сначала полноэкранная игра, потом монитор с курсором.
         if (QScreen *s = x11::fullscreenScreen()) return s;
         if (QScreen *s = screenAt(QCursor::pos())) return s;
     }

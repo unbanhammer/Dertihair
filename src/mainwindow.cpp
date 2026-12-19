@@ -11,6 +11,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QWindow>
@@ -33,6 +34,32 @@ static QString autostartFile()
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/autostart/dertihair.desktop";
 }
 
+#ifdef Q_OS_WIN
+static QString autostartKey()
+{
+    return QStringLiteral(R"(HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run)");
+}
+
+static bool autostartEnabled()
+{
+    QSettings s(autostartKey(), QSettings::NativeFormat);
+    return s.contains("Dertihair");
+}
+
+static void setAutostart(bool on)
+{
+    QSettings s(autostartKey(), QSettings::NativeFormat);
+    if (on)
+        s.setValue("Dertihair", QStringLiteral("\"%1\" --tray").arg(QCoreApplication::applicationFilePath()));
+    else
+        s.remove("Dertihair");
+}
+#else
+static bool autostartEnabled()
+{
+    return QFile::exists(autostartFile());
+}
+
 static void setAutostart(bool on)
 {
     if (!on) {
@@ -44,6 +71,20 @@ static void setAutostart(bool on)
     if (f.open(QIODevice::WriteOnly))
         f.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=Dertihair\nExec=\"%1\" --tray\nIcon=dertihair\n")
                     .arg(QCoreApplication::applicationFilePath()).toUtf8());
+}
+#endif
+
+static QString monitorLabel(const QString &name)
+{
+#ifdef Q_OS_WIN
+    // На Windows name() — имя устройства вида \\.\DISPLAY1, показываем по-человечески.
+    const auto screens = QGuiApplication::screens();
+    for (int i = 0; i < screens.size(); ++i)
+        if (screens[i]->name() == name)
+            return QStringLiteral("Монитор %1%2").arg(i + 1)
+                .arg(screens[i] == QGuiApplication::primaryScreen() ? QStringLiteral(" (основной)") : QString());
+#endif
+    return name;
 }
 
 static const CatalogItem *findCatalog(const QString &name)
@@ -538,7 +579,7 @@ void MainWindow::buildSettingsPage(QWidget *page)
         hint(text, general, 20, y + 20);
         (new Toggle(general, 356, y + 2, value))->changed = fn;
     };
-    row("Автозагрузка", "Запускать при входе, сразу в трее", 52, QFile::exists(autostartFile()), setAutostart);
+    row("Автозагрузка", "Запускать при входе, сразу в трее", 52, autostartEnabled(), setAutostart);
     row("Сворачивать в трей", "При закрытии окно прячется, не выходит", 116, settings.closeToTray, [this](bool v) {
         settings.closeToTray = v;
         save();
@@ -566,11 +607,20 @@ void MainWindow::buildSettingsPage(QWidget *page)
     section("Игры и монитор", games, 20, 16);
     new Label("Для игр выбирайте режим «Полноэкранный оконный» (Borderless)", games, 20, 64, 10, QFont::Normal,
               Label::Normal);
+#ifdef Q_OS_WIN
+    hint("Прицел виден поверх окон и полноэкранных без рамки (borderless)", games, 20, 92);
+    hint("В эксклюзивном полноэкранном режиме прицел может не показываться", games, 20, 112);
+#else
     hint("Wayland: оверлей работает в KDE Plasma, Hyprland, Sway и других с wlr-layer-shell", games, 20, 92);
     hint("GNOME: запуск через XWayland, поверх нативных Wayland-игр прицел может не отображаться", games, 20, 112);
+#endif
     monitorButton = new Button(QString(), games, QRect(20, 240, 420, 36));
     monitorButton->clicked = [this] { cycleMonitor(); };
+#ifdef Q_OS_WIN
+    hint("«Авто» берёт монитор с игрой, иначе — с курсором", games, 456, 252);
+#else
     hint("«Авто» берёт активный монитор; на X11 — с полноэкранной игрой", games, 456, 252);
+#endif
 }
 
 void MainWindow::cycleMonitor()
@@ -682,7 +732,7 @@ void MainWindow::sync()
                 t->selected = QString::fromUtf8(t->preset.name) == catalogName;
                 t->update();
             }
-    monitorButton->text = "Монитор: " + (settings.monitor.isEmpty() ? QStringLiteral("Авто") : settings.monitor);
+    monitorButton->text = "Монитор: " + (settings.monitor.isEmpty() ? QStringLiteral("Авто") : monitorLabel(settings.monitor));
     preview->update();
     editorPreview->update();
     update();

@@ -1,4 +1,6 @@
 build/
+build-win/
 src/build/
 pkg/
+packaging/windows/staging/
 *.pkg.tar.*

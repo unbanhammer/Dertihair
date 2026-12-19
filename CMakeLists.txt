@@ -7,14 +7,25 @@ set(CMAKE_AUTORCC ON)
 include(GNUInstallDirs)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+
+if(NOT WIN32)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+endif()
 find_package(LayerShellQt CONFIG QUIET)
 
 add_executable(dertihair
     src/main.cpp src/mainwindow.cpp src/widgets.cpp src/particles.cpp src/reticle.cpp
     src/overlay.cpp src/x11.cpp packaging/resources.qrc)
-target_link_libraries(dertihair PRIVATE Qt6::Widgets Qt6::Network PkgConfig::XCB)
+target_link_libraries(dertihair PRIVATE Qt6::Widgets Qt6::Network)
+
+if(WIN32)
+    target_sources(dertihair PRIVATE packaging/windows/app.rc)
+    # WIN32_EXECUTABLE тянет Qt6EntryPoint, который не линкуется с MinGW; -mwindows даёт тот же GUI-режим без консоли.
+    target_link_options(dertihair PRIVATE -mwindows)
+else()
+    target_link_libraries(dertihair PRIVATE PkgConfig::XCB)
+endif()
 
 if(LayerShellQt_FOUND)
     message(STATUS "Wayland layer-shell overlay: enabled")
